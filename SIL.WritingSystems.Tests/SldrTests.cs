@@ -16,7 +16,7 @@ namespace SIL.WritingSystems.Tests
 	public class SldrTests
 	{
 		[Test]
-		public void AllTagEntryParseList_ReadsPropertiesAndSingleStringIana()
+		public void ParseList_SingleStringIana_ReadsPropertiesAndIanaAsList()
 		{
 			var entries = AllTagEntry.ParseList(
 				"[{\"tag\":\"aa\",\"full\":\"aa-Latn-ET\",\"sldr\":true,\"regions\":[\"ET\"],\"iana\":\"aa\"}]");
