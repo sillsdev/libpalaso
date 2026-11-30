@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- [SIL.WritingSystems] `IcuRulesCollator` no longer keeps every collator it creates alive until `Sldr.Cleanup()`. A collator nobody references (e.g. one belonging to a writing system of a closed project) can now be garbage collected, so its ICU memory is freed once icu.net releases collators correctly. `Sldr.Cleanup()` still disposes the collators that are alive.
+
 ## [19.0.0] - 2026-11-23
 
 ### Added
