@@ -64,15 +64,16 @@ namespace SIL.WritingSystems
 		public string regionName { get; set; }
 
 		/// <summary>Reads the langtags JSON. Newtonsoft.Json builds AllTagEntry (and the iana converter) by reflection,
-		/// so under trimming and NativeAOT the dependencies below keep what it needs. No test catches a trimming
-		/// regression: a new member or converter on AllTagEntry that Newtonsoft needs must be added to them.</summary>
+		/// so under trimming and NativeAOT the dependencies below keep what it needs.</summary>
+		/// <remarks>No test catches a trimming regression: a new member or converter on AllTagEntry that Newtonsoft
+		/// needs must be added to the dependencies below.</remarks>
 #if NET8_0_OR_GREATER
 		[DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor | DynamicallyAccessedMemberTypes.PublicProperties, typeof(AllTagEntry))]
 		[DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(SingleStringToListOfStringConverter))]
 #endif
-		internal static List<AllTagEntry> ParseList(string json)
+		internal static List<AllTagEntry> ParseList(string langTagsJson)
 		{
-			return JsonConvert.DeserializeObject<List<AllTagEntry>>(json);
+			return JsonConvert.DeserializeObject<List<AllTagEntry>>(langTagsJson);
 		}
 	}
 
