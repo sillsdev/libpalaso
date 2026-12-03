@@ -20,7 +20,7 @@
   <ItemGroup>
     <PackageReference Include="GitVersion.MsBuild" Version="5.12.0" PrivateAssets="all" />
     <PackageReference Include="ibusdotnet" Version="2.0.3" />
-    <PackageReference Include="icu.net" Version="4.0.0" />
+    <PackageReference Include="icu.net" Version="4.0.1-beta.2" />
     <PackageReference Include="JetBrains.Annotations" Version="2026.2.0">
       <PrivateAssets>All</PrivateAssets>
     </PackageReference>

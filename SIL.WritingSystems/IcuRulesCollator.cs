@@ -16,6 +16,7 @@ namespace SIL.WritingSystems
 		// system) is collected and its ICU memory freed instead of being kept until shutdown.
 		private static readonly List<WeakReference<IcuRulesCollator>> _createdCollators = new List<WeakReference<IcuRulesCollator>>();
 		private static int _pruneAt = 16;
+		private static bool _collatorsCreated;
 
 		private RuleBasedCollator _collator;
 
@@ -32,6 +33,7 @@ namespace SIL.WritingSystems
 						_pruneAt = Math.Max(16, _createdCollators.Count * 2);
 					}
 					_createdCollators.Add(new WeakReference<IcuRulesCollator>(this));
+					_collatorsCreated = true;
 				}
 			}
 			catch (DllNotFoundException e)
@@ -42,6 +44,7 @@ namespace SIL.WritingSystems
 
 		internal static void DisposeCollators()
 		{
+			bool collatorsCreated;
 			lock (_createdCollators)
 			{
 				foreach (var reference in _createdCollators)
@@ -55,10 +58,15 @@ namespace SIL.WritingSystems
 
 				_createdCollators.Clear();
 				_pruneAt = 16;
+				collatorsCreated = _collatorsCreated;
+				_collatorsCreated = false;
 			}
 
-			// Collators that were no longer referenced are released by their finalizers.
-			// Run any that are pending now, so none closes its ICU collator after ICU has been cleaned up.
+			if (!collatorsCreated)
+				return;
+
+			// Unreferenced collators close their ICU collator in a finalizer. Run pending ones now:
+			// the application cleans up ICU after Sldr.Cleanup, and ICU must not be called after that.
 			GC.Collect();
 			GC.WaitForPendingFinalizers();
 		}
