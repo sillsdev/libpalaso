@@ -25,18 +25,16 @@ Parse `$ARGUMENTS` to extract:
 REPO=${REPO:-$(gh repo view --json nameWithOwner -q .nameWithOwner)}
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
 PR=${PR:-$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number' --repo "$REPO")}
+echo "REPO=$REPO PR=$PR"
 
 if [ -n "$PR" ]; then
-  # Read everything from the PR itself (not the local checkout or a guessed remote
-  # branch), so this also works for fork PRs and doesn't need `jq` to be installed.
+  # Read from the PR, not the local checkout, so fork PRs work too.
   gh pr view "$PR" --repo "$REPO" --json title,body --jq '"TITLE: \(.title)\n\nBODY:\n\(.body)\n===="'
 
-  # Fetch each commit's raw message via the REST API, not messageHeadline/messageBody
-  # from `gh pr view --json commits` — GitHub's GraphQL splits any single-line subject
-  # over ~70 chars into a truncated headline plus a bogus "body", corrupting it.
-  for sha in $(gh pr view "$PR" --repo "$REPO" --json commits --jq '.commits[].oid'); do
-    gh api "repos/$REPO/commits/$sha" --jq '.commit.message + "\n----"'
-  done
+  # Read each commit's full raw message and author straight from the REST API,
+  # paginated so every commit on the PR is collected regardless of its length.
+  gh api --paginate "repos/$REPO/pulls/$PR/commits?per_page=100" \
+    --jq '.[] | "AUTHOR: \(.commit.author.name) <\(.commit.author.email)>\n\(.commit.message)\n----"'
 
   gh pr diff "$PR" --repo "$REPO" --name-only
 else
@@ -44,14 +42,15 @@ else
   DEFAULT_BRANCH=$(gh repo view "$REPO" --json defaultBranchRef -q .defaultBranchRef.name)
   git fetch origin "$DEFAULT_BRANCH"
   MERGE_BASE=$(git merge-base "origin/$DEFAULT_BRANCH" HEAD)
-  git log --reverse --format='%B%n----' "$MERGE_BASE..HEAD"
+  echo "MERGE_BASE=$MERGE_BASE"
+  git log --reverse --format='AUTHOR: %an <%ae>%n%B%n----' "$MERGE_BASE..HEAD"
   git diff --name-only "$MERGE_BASE..HEAD"
 fi
 ```
 
-When a PR was found, the TITLE/BODY block is its own description — especially a review summary, if present — and often states the change's intent better than any single commit. The commits that follow are the per-commit history, oldest first. The file list shows what the merged diff actually touches; if it's short, also run `gh pr diff "$PR" --repo "$REPO"` (or `git diff "$MERGE_BASE..HEAD"` with no PR) for the full diff to see which behaviors survived review fixups.
+When a PR was found, the TITLE/BODY block is the PR's description. It often states the change's intent better than any single commit, especially if it includes a review summary. The commits that follow are the per-commit history, oldest first. The file list shows what the merged diff touches. If the list is short, also read the full diff (`gh pr diff <PR> --repo <REPO>`, or `git diff <MERGE_BASE>..HEAD` with no PR) to see which behaviors survived review fixups.
 
-If the history is a single commit, there's nothing to consolidate across commits — only check it for the `+semver` and title-length/match rules below (Step 3) rather than redrafting it from scratch, and say so if nothing needs to change.
+If the history is a single commit, there's nothing to consolidate. Check it only against the `+semver` and **Title** rules in Step 3, and say so if nothing needs to change.
 
 ## Step 2: Classify the commits
 
@@ -63,7 +62,7 @@ Sort each commit into one of:
 | **Notable structure** | new reusable util/component with tests; reuse of a shared util replacing a local duplicate | Yes, briefly |
 | **Deferred-work markers** | "deferred to follow-up PR" | Yes — reviewers and future readers need the trail |
 | **Review fixups subsumed by the feature** | a bug fixed before merge in code this same PR introduced | No — describe the final behavior, not the journey |
-| **Formatting/style-only** | blank lines, prettier, lint sweeps, comment/TODO tweaks | No |
+| **Formatting/style-only** | blank lines, prettier, lint sweeps | No |
 | **Test-only refinements** | extra cases, mutant kills | No, unless the coverage itself is the PR's point |
 | **Comment-only refinements** | Code changes are all in comments (rewording, deleting cruft) | No, unless the details clarify the point of the change |
 | **CHANGELOG-only** | Changes only in the CHANGELOG file | No, unless the details clarify the point of the change |
@@ -73,21 +72,21 @@ The test for inclusion: **would someone reading the project's history a year fro
 
 ## Step 3: Draft the message
 
-Before drafting, scan every commit message and the PR title/body for `+semver:major` or `+semver:minor` markers (AGENTS.md and the README require these for GitVersion). This command only *preserves* an existing marker — never invent one that isn't already present somewhere in the source material. If the marker is already in the PR title, leave the title alone; it's part of the final commit's subject line once squashed, so nothing more is needed. Otherwise, if the highest-precedence marker found (major beats minor) anywhere in the commit bodies or PR body still applies to the merged change, make it the first line of the drafted body — titles aren't where this project's commits conventionally carry it, and GitHub only uses the PR title as the squash commit's subject if left unedited, so putting it in the body is the reliable place.
+Before drafting, scan every full commit message (subject and body) and the PR title and body for `+semver:major` and `+semver:minor` markers. GitVersion reads them from the squash commit to pick the release bump, and AGENTS.md and the README require them. Pick the highest marker that still applies to the merged change (major beats minor). Only preserve markers already in the source material; never invent one. If the squash commit's subject (see **Title** below) already carries that marker, leave it there. If the subject carries no marker, make the applicable one the first line of the drafted body. If the subject carries a *different, lower* marker, that subject no longer matches the merged content — correct it there (see **Title** below) instead of leaving a stale marker next to a higher one in the body.
 
 Structure:
 
 1. **Opening paragraph(s)** (1–2, wrapped at ~72 chars): what the change does as merged, in plain prose — behavior first, mechanism second. Write it from the final state of the code, not from the sequence of commits.
 2. **Bullets** (optional, only if they add distinct facts): key sub-behaviors, notable structure, invariants a maintainer must know (e.g. "only affects Unix").
 3. **Deferred-work note** (if any).
-4. **Consolidated attribution**: every distinct human `Co-authored-by:` line carried over as-is (GitHub's pre-filled text includes these for each human commit author; don't drop them), plus exactly one `Co-authored-by:` line per distinct AI tool used on the branch and one `Session-URL:` line per distinct session — deduplicated from all the per-commit trailers.
+4. **Consolidated attribution**: one `Co-authored-by:` line per distinct human co-author. Include both the `Co-authored-by:` trailers in commit messages and every commit author (the `AUTHOR:` lines from Step 1) other than the PR author, because GitHub's pre-filled text credits both. Add exactly one `Co-authored-by:` line per distinct AI tool used on the branch and one `Session-URL:` line per distinct session, deduplicated from the per-commit trailers.
 
 Do NOT include: commit-by-commit narration, "address review feedback" phrasing, style/formatting mentions, or repeated trailers.
 
-**Title**: GitHub sets it to the PR title plus ` (#PR)`. Suggest a corrected title only if the PR title exceeds ~70 characters or no longer matches the merged content; otherwise leave it alone. Don't add a `+semver` marker to the title if it isn't already there — see above.
+**Title**: With GitHub's default squash settings, the squash subject is the PR title for a multi-commit PR and the commit's subject for a single-commit PR, with ` (#PR)` appended. Suggest a corrected title only if that subject exceeds ~70 characters, no longer matches the merged content, or carries a `+semver` marker lower than the one that applies (see above); otherwise leave it alone. Don't add a `+semver` marker to a title that didn't already have one.
 
 ## Step 4: Output
 
-Print the finished extended description in a single fenced code block, ready to paste over GitHub's pre-filled text, followed by a one-line note of anything you excluded that the author might disagree about (e.g. "dropped the mutant-kill test commit — say the word if you want it back").
+Print the finished extended description in a single fenced code block, ready to paste over GitHub's pre-filled text, followed by a one-line note of anything you excluded that the author might disagree about (e.g. "dropped the mutant-kill test commit — say the word if you want it back"). If Step 3 suggests a new title, print it on its own line above the code block.
 
 Do not commit, push, or merge anything — this command only produces text.
