@@ -40,8 +40,8 @@ namespace SIL.Windows.Forms.Privacy
 
 			// Substitute product/brand names into the localizable format strings.
 			// NOTE: The installer privacy dialog (Analytics.wxs in SIL.Installer) contains
-			// equivalent text that must be kept in sync manually if any of these strings change.
-			// The "apply globally" checkbox label intentionally differs from the WiX version.
+			// equivalent text (checkbox label and restart note) that must be kept in sync
+			// manually if any of these strings change.
 			_fmtDescription = _labelDescription.Text;
 			_fmtProductCheckboxLabel = _chkProductAnalytics.Text;
 			_fmtOrganizationCheckboxLabel = _chkPropagateDecisionGlobally.Text;
