@@ -130,7 +130,7 @@ namespace SIL.Windows.Forms.Privacy
             this._labelRestartNote.Padding = new System.Windows.Forms.Padding(14, 0, 0, 8);
             this._labelRestartNote.Size = new System.Drawing.Size(335, 21);
             this._labelRestartNote.TabIndex = 5;
-            this._labelRestartNote.Text = "Changes will take effect in other programs when they are restarted.";
+            this._labelRestartNote.Text = "Changes will take effect in other programs where you haven't already made an explicit choice when those programs are restarted.";
             this._labelRestartNote.Visible = false;
             // 
             // _buttonOK
