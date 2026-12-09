@@ -97,11 +97,11 @@
          dialog choices (already stored in the other Secure properties) take precedence. -->
     <Property Id="ANALYTICS_UI_RAN" Secure="yes" />
 
-    <!-- Decision markers: assigned (set to "1", or cleared back to empty) ONLY by Publish
-         actions on the Privacy dialog's Next button — never by Back, which only navigates
-         and touches no property. Next is the only place a genuine, explicit decision is ever
-         made (the dialog shows only in Case 1, when neither _SETTING property is present), so
-         it's also the only place a decision is un-made: e.g. GLOBAL_ANALYTICS_DECISION_MADE is
+    <!-- Decision markers: assigned (set to "1", or cleared) only by Publish actions on the
+		 Privacy dialog's Next button, which is the only place a genuine, explicit decision is
+		 confirmed. (The dialog shows only in Case 1, when neither _SETTING property is
+		 present), so it's also the only place a decision is reversed: e.g.
+		 GLOBAL_ANALYTICS_DECISION_MADE is
          cleared on a later Next click if the user went Back and unchecked "apply globally" in
          the meantime — see the Next control below. Must be Secure to survive the UI→execute
          handoff, since the components below are selected during CostFinalize in the execute
@@ -175,9 +175,11 @@
     ════════════════════════════════════════════════════════════ -->
     <UI>
       <Dialog Id="PrivacyDlg" Width="370" Height="270" Title="Privacy Settings">
-        <!-- NOTE: These strings must be kept in sync with PrivacyDlg.cs/.resx in
-             SIL.Windows.Forms (the C# dialog shown at runtime). The C# version is
-             localizable via L10NSharp; this installer version is English-only. -->
+        <!-- NOTE: The layout and function of this dialog is similar to the C# PrivacyDlg in
+             SIL.Windows.Forms — but is intentionally not word-for-word identical. This installer
+			 dialog only ever appears on a first-time decision (see GlobalAnalyticsCheckbox below),
+			 where nothing previously exists to "change", so "Apply this change..." would not make
+			 sense here. -->
         <Control Id="Description" Type="Text" X="20" Y="10" Width="330" Height="100"
                  Text="$(var.ProductName) collects a small amount of usage data to help SIL Global improve the software. This data is intended to be anonymous and does not include personal information. However, given the small number of users and the types of data collected, we cannot strictly guarantee that individuals or language communities could never be identified. You may opt out below." />
 		<!-- CheckBoxValue="1" indicates the *output* value of PRODUCT_ANALYTICS_ENABLED_UI when checked -->
@@ -193,16 +195,14 @@
                  X="20" Y="145" Width="330" Height="18"
                  Property="SIL_ANALYTICS_APPLY_GLOBALLY_UI"
                  CheckBoxValue="1"
-                 Text="Apply this change to other SIL Global desktop software">
+                 Text="Use this setting for other SIL Global desktop software">
           <Condition Action="hide">Installed</Condition>
         </Control>
-		<!-- Mirrors PrivacyDlg.cs's _labelRestartNote: clarifies that "apply globally" only
-             reaches other SIL software that hasn't made its own explicit choice. Shown/hidden
-             live as the checkbox is toggled (same property as the checkbox, plus the same
-             Installed guard), since this dialog has no equivalent of the C# dialog's dynamic
-             "is anything actually changing" check — here, any time the checkbox is checked
-             while visible, a genuine global decision is about to be made (the dialog only shows
-             at all when no prior global preference exists). -->
+		<!-- Mirrors PrivacyDlg.cs's _labelRestartNote: provides further clarification about how
+			 the global decision applies to other software. Shown/hidden as the checkbox is toggled
+			 (same property as the checkbox, plus the same Installed guard). Since this dialog is
+			 shown only when no prior global preference exists, any time the checkbox is checked
+             (and shown), a genuine global decision is about to be made. -->
         <Control Id="GlobalAnalyticsNote" Type="Text" X="34" Y="166" Width="316" Height="26"
                  Text="Changes will take effect in other programs where you haven&apos;t already made an explicit choice when those programs are restarted.">
           <Condition Action="show">SIL_ANALYTICS_APPLY_GLOBALLY_UI = "1" AND NOT Installed</Condition>
@@ -227,12 +227,13 @@
           <Publish Property="SIL_ANALYTICS_ENABLED_GLOBALLY" Value="1">PRODUCT_ANALYTICS_ENABLED = "1" AND SIL_ANALYTICS_APPLY_GLOBALLY_UI = "1" AND NOT Installed</Publish>
           <!-- Decision markers: a dialog completion is always a genuine per-product decision;
                it's a genuine global decision only when "apply globally" was actually checked
-               (and not during repair, when the checkbox is hidden and its property is unused).
-               Unlike PRODUCT_ANALYTICS_DECISION_MADE (always set, never needs clearing),
+               (not during repair, when the checkbox is hidden and its property is unused).
+               Unlike PRODUCT_ANALYTICS_DECISION_MADE (unconditionally set to 1 whenever this Next
+               click fires, since reaching this dialog's Next button is itself always a genuine
+               per-product decision — it never needs a counteracting clear),
                GLOBAL_ANALYTICS_DECISION_MADE must be explicitly cleared when not applicable —
-               Back then re-clicking Next with the box now unchecked must not leave a stale "1"
-               from an earlier click, same reasoning as the SIL_ANALYTICS_ENABLED_GLOBALLY clear
-               above. -->
+               clicking Back, unchecking the box, then re-clicking Next must not leave a stale "1"
+               from an earlier click (same reasoning as for SIL_ANALYTICS_ENABLED_GLOBALLY). -->
           <Publish Property="PRODUCT_ANALYTICS_DECISION_MADE" Value="1">1</Publish>
           <Publish Property="GLOBAL_ANALYTICS_DECISION_MADE">NOT SIL_ANALYTICS_APPLY_GLOBALLY_UI OR SIL_ANALYTICS_APPLY_GLOBALLY_UI = "0" OR Installed</Publish>
           <Publish Property="GLOBAL_ANALYTICS_DECISION_MADE" Value="1">SIL_ANALYTICS_APPLY_GLOBALLY_UI = "1" AND NOT Installed</Publish>
