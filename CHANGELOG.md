@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 - [SIL.Installer] Fixed `Analytics.wxs` persisting a value merely *derived* from the global analytics preference as if it were a genuine per-product decision, when only the global preference existed and no Privacy dialog was ever shown. This permanently shadowed any later "apply globally" change made in another product.
 - [SIL.Installer] Fixed `Analytics.wxs` writing the shared `Software\SIL\Analytics\Enabled` registry key (used by every SIL product) on an ordinary interactive install or upgrade when only a product-specific preference existed, with no "apply globally" checkbox ever checked and no dialog ever shown.
+- [SIL.WritingSystems] `Sldr` and `LanguageLookup` can read the langtags JSON when an application on .NET 8 or later is published with NativeAOT or trimmed: the members Newtonsoft.Json reflects over (`AllTagEntry` and its converter) are now kept.
 
 ## [19.0.0] - 2026-11-23
 
