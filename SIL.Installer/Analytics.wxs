@@ -97,9 +97,13 @@
          dialog choices (already stored in the other Secure properties) take precedence. -->
     <Property Id="ANALYTICS_UI_RAN" Secure="yes" />
 
-    <!-- Decision markers: set ONLY by the Privacy dialog's Next button (the only place a
-         genuine, explicit decision is ever made — the dialog shows only in Case 1, when
-         neither _SETTING property is present). Must be Secure to survive the UI→execute
+    <!-- Decision markers: assigned (set to "1", or cleared back to empty) ONLY by Publish
+         actions on the Privacy dialog's Next button — never by Back, which only navigates
+         and touches no property. Next is the only place a genuine, explicit decision is ever
+         made (the dialog shows only in Case 1, when neither _SETTING property is present), so
+         it's also the only place a decision is un-made: e.g. GLOBAL_ANALYTICS_DECISION_MADE is
+         cleared on a later Next click if the user went Back and unchecked "apply globally" in
+         the meantime — see the Next control below. Must be Secure to survive the UI→execute
          handoff, since the components below are selected during CostFinalize in the execute
          session. Distinct from PRODUCT_ANALYTICS_ENABLED/SIL_ANALYTICS_ENABLED_GLOBALLY,
          which hold the *value* to write if we write — these hold *whether* we should write at
