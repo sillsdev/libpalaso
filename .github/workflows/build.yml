@@ -57,6 +57,11 @@ jobs:
       id: setup-ffmpeg
       with:
         ffmpeg-version: release
+        # As of v3, Windows builds are downloaded from GyanD/codexffmpeg's GitHub releases.
+        # Unauthenticated requests share a low per-IP rate limit across every GitHub-hosted
+        # runner, which intermittently fails with "Cannot get latest release". A token raises
+        # this to the much higher per-repo authenticated limit.
+        github-token: ${{ github.server_url == 'https://github.com' && github.token || '' }}
     - run: echo ffmpeg path ${{ steps.setup-ffmpeg.outputs.ffmpeg-path }}
 
     - name: Verify FFmpeg Installation
