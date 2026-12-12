@@ -29,12 +29,13 @@ echo "REPO=$REPO PR=$PR"
 
 if [ -n "$PR" ]; then
   # Read from the PR, not the local checkout, so fork PRs work too.
-  gh pr view "$PR" --repo "$REPO" --json title,body --jq '"TITLE: \(.title)\n\nBODY:\n\(.body)\n===="'
+  gh pr view "$PR" --repo "$REPO" --json title,body,author --jq '"TITLE: \(.title)\nPR_AUTHOR: \(.author.login)\n\nBODY:\n\(.body)\n===="'
 
   # Read each commit's full raw message and author straight from the REST API,
   # paginated so every commit on the PR is collected regardless of its length.
+  # `author.login` is null when the commit's email isn't linked to a GitHub account.
   gh api --paginate "repos/$REPO/pulls/$PR/commits?per_page=100" \
-    --jq '.[] | "AUTHOR: \(.commit.author.name) <\(.commit.author.email)>\n\(.commit.message)\n----"'
+    --jq '.[] | "AUTHOR: \(.commit.author.name) <\(.commit.author.email)> (login: \(.author.login // "none"))\n\(.commit.message)\n----"'
 
   gh pr diff "$PR" --repo "$REPO" --name-only
 else
@@ -72,14 +73,14 @@ The test for inclusion: **would someone reading the project's history a year fro
 
 ## Step 3: Draft the message
 
-Before drafting, scan every full commit message (subject and body) and the PR title and body for `+semver:major` and `+semver:minor` markers. GitVersion reads them from the squash commit to pick the release bump, and AGENTS.md and the README require them. Pick the highest marker that still applies to the merged change (major beats minor). Only preserve markers already in the source material; never invent one. If the squash commit's subject (see **Title** below) already carries that marker, leave it there. If the subject carries no marker, make the applicable one the first line of the drafted body. If the subject carries a *different, lower* marker, that subject no longer matches the merged content — correct it there (see **Title** below) instead of leaving a stale marker next to a higher one in the body.
+Before drafting, scan every full commit message (subject and body) and the PR title and body for `+semver:major` and `+semver:minor` markers. GitVersion reads them from the squash commit to pick the release bump, and AGENTS.md and the README require them. Pick the highest marker that still applies to the merged change (major beats minor). Only preserve markers already in the source material; never invent one. Always make that marker the first line of the drafted body, even if a subject already carries it. The squash subject depends on the repo's settings and on edits in the merge dialog, and a repeated marker is harmless. If the squash subject (see **Title** below) carries a *lower* marker, also correct it there so the title doesn't contradict the body.
 
 Structure:
 
 1. **Opening paragraph(s)** (1–2, wrapped at ~72 chars): what the change does as merged, in plain prose — behavior first, mechanism second. Write it from the final state of the code, not from the sequence of commits.
 2. **Bullets** (optional, only if they add distinct facts): key sub-behaviors, notable structure, invariants a maintainer must know (e.g. "only affects Unix").
 3. **Deferred-work note** (if any).
-4. **Consolidated attribution**: one `Co-authored-by:` line per distinct human co-author. Include both the `Co-authored-by:` trailers in commit messages and every commit author (the `AUTHOR:` lines from Step 1) other than the PR author, because GitHub's pre-filled text credits both. Add exactly one `Co-authored-by:` line per distinct AI tool used on the branch and one `Session-URL:` line per distinct session, deduplicated from the per-commit trailers.
+4. **Consolidated attribution**: one `Co-authored-by:` line per distinct human co-author. Include both the `Co-authored-by:` trailers in commit messages and every commit author (the `AUTHOR:` lines from Step 1) whose login differs from `PR_AUTHOR`, because GitHub's pre-filled text credits both. A login of `none` never matches `PR_AUTHOR`. With no PR, leave out commit authors whose email matches `git config user.email`. Use the git name and email for the trailer itself. Add exactly one `Co-authored-by:` line per distinct AI tool used on the branch and one `Session-URL:` line per distinct session, deduplicated from the per-commit trailers.
 
 Do NOT include: commit-by-commit narration, "address review feedback" phrasing, style/formatting mentions, or repeated trailers.
 
