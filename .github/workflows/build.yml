@@ -52,28 +52,13 @@ jobs:
       run: echo "TEST_PATH=$(dotnet msbuild SIL.Core.Tests/ --getProperty:OutputPath -p:TargetFramework=${{ matrix.framework }} -p:Configuration=Release)" >> $GITHUB_ENV
 
     # Several steps to set up FFmpeg and Scream and start Audio Service so that audio tests can run
+    # Installed via Chocolatey (preinstalled on windows-latest runners) rather than
+    # FedericoCarboni/setup-ffmpeg: that action's "release"/"latest" lookups go through gyan.dev
+    # or the GitHub API directly and have intermittently failed with "Cannot get latest release".
+    # Chocolatey's own package feed is its maintainers' problem to keep resolvable, not ours to
+    # pin/bump.
     - name: Install FFmpeg
-      uses: FedericoCarboni/setup-ffmpeg@37062fbf7149fc5578d6c57e08aed62458b375d6 # v3.1
-      id: setup-ffmpeg
-      with:
-        # "release" (the previous value here) makes the action resolve the latest version by
-        # fetching a plain-text file from gyan.dev itself (GyanInstaller.getLatestRelease() in
-        # the action's source) — nothing to do with GitHub or this token. That endpoint is what's
-        # been intermittently failing with "Cannot get latest release", so a github-token alone
-        # can't fix it: that path is never reached when "release" is used.
-        # Pinning an exact version instead routes through GyanInstaller.getAvailableReleases(),
-        # which queries the GitHub API for GyanD/codexffmpeg's releases — where a token actually
-        # helps, by raising the request off the shared per-IP rate limit onto the much higher
-        # per-repo authenticated one.
-        # Maintenance note: the lookup only sees the API's first page of releases (default 30,
-        # newest first), and GyanD/codexffmpeg publishes near-daily git-snapshot releases in
-        # between numbered ones. Bump this to a newer x.y release if it starts failing with
-        # "Requested version ... is not available" (check with:
-        # gh api repos/GyanD/codexffmpeg/releases --paginate -q
-        #   '.[] | select(.tag_name | test("^[0-9]+[.][0-9]+$")) | .tag_name').
-        ffmpeg-version: '9.1'
-        github-token: ${{ github.server_url == 'https://github.com' && github.token || '' }}
-    - run: echo ffmpeg path ${{ steps.setup-ffmpeg.outputs.ffmpeg-path }}
+      run: choco install ffmpeg --no-progress -y
 
     - name: Verify FFmpeg Installation
       run: |
