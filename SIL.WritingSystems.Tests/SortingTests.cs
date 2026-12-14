@@ -63,5 +63,15 @@ namespace SIL.WritingSystems.Tests
 			Assert.That(list[2], Is.EqualTo("c"));
 			Assert.That(list[3], Is.EqualTo("-c"));
 		}
+
+		[Test]
+		[Platform(Exclude = "Win,Mono", Reason = "Pins the ICU collation used by .NET on Linux " +
+			"and macOS; Windows uses NLS (see System_WithDashCBA_ABCDash) and Mono has its own")]
+		public void System_WithDashCBA_DashABC()
+		{
+			var list = new List<string> { "-c", "c", "b", "a" };
+			list.Sort(new SystemCollator(null));
+			Assert.That(list, Is.EqualTo(new[] { "-c", "a", "b", "c" }));
+		}
 	}
 }
