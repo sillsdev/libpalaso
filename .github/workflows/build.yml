@@ -52,12 +52,13 @@ jobs:
       run: echo "TEST_PATH=$(dotnet msbuild SIL.Core.Tests/ --getProperty:OutputPath -p:TargetFramework=${{ matrix.framework }} -p:Configuration=Release)" >> $GITHUB_ENV
 
     # Several steps to set up FFmpeg and Scream and start Audio Service so that audio tests can run
+    # Installed via Chocolatey (preinstalled on windows-latest runners) rather than
+    # FedericoCarboni/setup-ffmpeg: that action's "release"/"latest" lookups go through gyan.dev
+    # or the GitHub API directly and have intermittently failed with "Cannot get latest release".
+    # Chocolatey's own package feed is its maintainers' problem to keep resolvable, not ours to
+    # pin/bump.
     - name: Install FFmpeg
-      uses: FedericoCarboni/setup-ffmpeg@37062fbf7149fc5578d6c57e08aed62458b375d6 # v3.1
-      id: setup-ffmpeg
-      with:
-        ffmpeg-version: release
-    - run: echo ffmpeg path ${{ steps.setup-ffmpeg.outputs.ffmpeg-path }}
+      run: choco install ffmpeg --no-progress -y
 
     - name: Verify FFmpeg Installation
       run: |
