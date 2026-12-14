@@ -38,6 +38,9 @@
       <?define AnalyticsComponentWin64 = "yes" ?>
     <?endif?>
 
+    <?define GlobalDecisionConfirmed = 'SIL_ANALYTICS_APPLY_GLOBALLY_UI = "1" AND NOT Installed' ?>
+    <?define GlobalDecisionNotConfirmed = 'NOT ($(var.GlobalDecisionConfirmed))' ?>
+
     <!-- ═══════════════════════════════════════════════════════
          MSI Properties
     ════════════════════════════════════════════════════════════ -->
@@ -143,12 +146,9 @@
       Only installed when a genuine per-product decision exists: either a pre-existing value
       (PRODUCT_ANALYTICS_SETTING, preserved/re-asserted across repairs and upgrades, including
       when the global checkbox is also checked) or one just made via the Privacy dialog
-      (PRODUCT_ANALYTICS_DECISION_MADE). This ensures the per-product registry value is always
-      authoritative for this product (matching the application's AllowTracking logic, which reads
-      the per-product key first) and that a MSI repair that force-reinstalls this component (due
-      to a missing KeyPath) always writes a consistent value — while never persisting a value
-      merely *derived* from the global setting with no decision of its own (Case 2), so that a
-      later global-wide change still reaches this product. -->
+      (PRODUCT_ANALYTICS_DECISION_MADE) — never merely *derived* from the global setting with no
+      decision of its own (Case 2), so a later global change can still reach this product
+      instead of being obscured by a value that nobody actually chose. -->
       <Component Id="$(var.ProductName)AnalyticsSetting" Guid="*" Win64="$(var.AnalyticsComponentWin64)" Transitive="yes">
         <Condition>PRODUCT_ANALYTICS_SETTING OR PRODUCT_ANALYTICS_DECISION_MADE</Condition>
         <RegistryKey Root="HKCU" Key="$(var.ProductAnalyticsRegistryKey)">
@@ -175,11 +175,14 @@
     ════════════════════════════════════════════════════════════ -->
     <UI>
       <Dialog Id="PrivacyDlg" Width="370" Height="270" Title="Privacy Settings">
-        <!-- NOTE: The layout and function of this dialog is similar to the C# PrivacyDlg in
-             SIL.Windows.Forms — but is intentionally not word-for-word identical. This installer
-			 dialog only ever appears on a first-time decision (see GlobalAnalyticsCheckbox below),
-			 where nothing previously exists to "change", so "Apply this change..." would not make
-			 sense here. -->
+        <!-- NOTE: Other than the GlobalAnalyticsCheckbox label (see below), these strings must be
+             kept in sync, verbatim, with their counterparts in PrivacyDlg.cs/.resx in
+             SIL.Windows.Forms (the C# dialog shown at runtime) — including GlobalAnalyticsNote
+             (line 204 below), which mirrors _labelRestartNote.Text. The C# version is localizable
+             via L10NSharp; this installer version is English-only. The GlobalAnalyticsCheckbox
+             label is intentionally not word-for-word identical: this installer dialog only ever
+			 appears on a first-time decision (see GlobalAnalyticsCheckbox below), where nothing
+			 previously exists to "change", so "Apply this change..." would not make sense here. -->
         <Control Id="Description" Type="Text" X="20" Y="10" Width="330" Height="100"
                  Text="$(var.ProductName) collects a small amount of usage data to help SIL Global improve the software. This data is intended to be anonymous and does not include personal information. However, given the small number of users and the types of data collected, we cannot strictly guarantee that individuals or language communities could never be identified. You may opt out below." />
 		<!-- CheckBoxValue="1" indicates the *output* value of PRODUCT_ANALYTICS_ENABLED_UI when checked -->
@@ -205,8 +208,8 @@
              (and shown), a genuine global decision is about to be made. -->
         <Control Id="GlobalAnalyticsNote" Type="Text" X="34" Y="166" Width="316" Height="26"
                  Text="Changes will take effect in other programs where you haven&apos;t already made an explicit choice when those programs are restarted.">
-          <Condition Action="show">SIL_ANALYTICS_APPLY_GLOBALLY_UI = "1" AND NOT Installed</Condition>
-          <Condition Action="hide">NOT SIL_ANALYTICS_APPLY_GLOBALLY_UI OR SIL_ANALYTICS_APPLY_GLOBALLY_UI = "0" OR Installed</Condition>
+          <Condition Action="show">$(var.GlobalDecisionConfirmed)</Condition>
+          <Condition Action="hide">$(var.GlobalDecisionNotConfirmed)</Condition>
         </Control>
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&lt; Back">
           <Publish Event="NewDialog" Value="LicenseAgreementDlg">1</Publish>
@@ -235,8 +238,8 @@
                clicking Back, unchecking the box, then re-clicking Next must not leave a stale "1"
                from an earlier click (same reasoning as for SIL_ANALYTICS_ENABLED_GLOBALLY). -->
           <Publish Property="PRODUCT_ANALYTICS_DECISION_MADE" Value="1">1</Publish>
-          <Publish Property="GLOBAL_ANALYTICS_DECISION_MADE">NOT SIL_ANALYTICS_APPLY_GLOBALLY_UI OR SIL_ANALYTICS_APPLY_GLOBALLY_UI = "0" OR Installed</Publish>
-          <Publish Property="GLOBAL_ANALYTICS_DECISION_MADE" Value="1">SIL_ANALYTICS_APPLY_GLOBALLY_UI = "1" AND NOT Installed</Publish>
+          <Publish Property="GLOBAL_ANALYTICS_DECISION_MADE">$(var.GlobalDecisionNotConfirmed)</Publish>
+          <Publish Property="GLOBAL_ANALYTICS_DECISION_MADE" Value="1">$(var.GlobalDecisionConfirmed)</Publish>
           <Publish Event="NewDialog" Value="VerifyReadyDlg">1</Publish>
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
