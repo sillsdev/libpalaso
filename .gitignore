@@ -1,5 +1,6 @@
 output/
 Thumbs.db
+.worktrees/
 .bzr/
 obj/
 bin/
