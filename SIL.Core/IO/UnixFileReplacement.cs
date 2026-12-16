@@ -60,7 +60,8 @@ namespace SIL.IO
 				return true;
 
 			return Syscall.stat(sourcePath, out Stat status) == 0
-				&& Syscall.chown(destinationPath, status.st_uid, status.st_gid) == 0
+				&& Syscall.chown(destinationPath, unchecked((int) status.st_uid),
+					unchecked((int) status.st_gid)) == 0
 				&& UnixFilePermissions.TrySetMode(destinationPath, (uint) status.st_mode);
 		}
 	}

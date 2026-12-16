@@ -79,12 +79,11 @@ namespace SIL.IO
 				return (file.Attributes & unsuitable) == 0 && WindowsFileReplacement.CanBeReplaced(path);
 			}
 
-			if (!UnixFileReplacement.CanBeReplaced(path))
-				return false;
 			// Unix lets a file be replaced even if it is locked or this user may not write to it, so
-			// fail here as a write in place would.
+			// fail here as a write in place would. This comes first because Mono can empty a locked
+			// file before it finds that a write in place has to fail.
 			new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose();
-			return true;
+			return UnixFileReplacement.CanBeReplaced(path);
 		}
 
 		/// <summary>
