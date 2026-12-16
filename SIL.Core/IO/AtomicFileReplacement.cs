@@ -79,7 +79,7 @@ namespace SIL.IO
 				return (file.Attributes & unsuitable) == 0 && WindowsFileReplacement.CanBeReplaced(path);
 			}
 
-			if (!UnixFilePermissions.CanBeReproduced(path))
+			if (!UnixFileReplacement.CanBeReplaced(path))
 				return false;
 			// Unix lets a file be replaced even if it is locked or this user may not write to it, so
 			// fail here as a write in place would.
@@ -107,7 +107,7 @@ namespace SIL.IO
 			{
 				// Before the contents go in, so that nobody can read them who could not read the
 				// original. (On Windows, the swap copies the access rules.)
-				if (!UnixFilePermissions.TryCopyOwnerAndMode(path, tempPath))
+				if (!UnixFileReplacement.TryCopyOwnerAndMode(path, tempPath))
 					return false;
 
 				writeContents(stream);
@@ -179,6 +179,7 @@ namespace SIL.IO
 
 			if (replacementMode)
 				UnixFilePermissions.TrySetMode(targetPath, mode);
+			UnixFileReplacement.FlushDirectory(Path.GetDirectoryName(Path.GetFullPath(targetPath)));
 		}
 
 		/// <summary>

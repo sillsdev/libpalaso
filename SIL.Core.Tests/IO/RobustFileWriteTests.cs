@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -298,14 +299,15 @@ namespace SIL.Tests.IO
 			folder.SetAccessControl(security);
 			try
 			{
-				Assert.Throws<UnauthorizedAccessException>(() =>
-				{
-					string other = Path.Combine(_folder.Path, "other.txt");
-					if (refused == FileSystemRights.CreateFiles)
-						File.WriteAllText(other, "");
-					else
-						File.Delete(_path);
-				}, "the test needs a folder that refuses this");
+				// This looks at the rules and does not try the operation, which an administrator may be
+				// allowed anyway.
+				bool IsRefusedBy(FileSystemSecurity rules) =>
+					rules.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+						.Any(r => r.AccessControlType == AccessControlType.Deny && (r.FileSystemRights & refused) != 0);
+				Assert.That(IsRefusedBy(refused == FileSystemRights.CreateFiles
+						? (FileSystemSecurity) folder.GetAccessControl()
+						: new FileInfo(_path).GetAccessControl()),
+					"the test needs a rule that refuses this");
 
 				RobustFile.WriteAllText(_path, "new");
 
@@ -400,7 +402,6 @@ namespace SIL.Tests.IO
 		[Platform(Include = "Linux", Reason = "this way of storing access control lists is Linux's")]
 		public void Write_FileHasAccessControlList_KeepsIt()
 		{
-			const string name = "system.posix_acl_access";
 			// Version 2, then a tag, permissions and ID for each entry: the owner, user 12345, the
 			// group, the mask and others.
 			var list = new byte[] { 2, 0, 0, 0,
@@ -409,14 +410,26 @@ namespace SIL.Tests.IO
 				4, 0, 4, 0, 255, 255, 255, 255,
 				16, 0, 4, 0, 255, 255, 255, 255,
 				32, 0, 0, 0, 255, 255, 255, 255 };
-			Assume.That(Syscall.setxattr(_path, name, list), Is.EqualTo(0),
-				"this file system has no access control lists");
+			AssertWriteKeepsAttribute("system.posix_acl_access", list);
+		}
+
+		[Test]
+		[Platform(Include = "Linux", Reason = "only Linux names attributes this way")]
+		public void Write_FileHasUserAttribute_KeepsIt()
+		{
+			AssertWriteKeepsAttribute("user.xdg.tags", Encoding.UTF8.GetBytes("Reviewed"));
+		}
+
+		private void AssertWriteKeepsAttribute(string name, byte[] value)
+		{
+			Assume.That(Syscall.setxattr(_path, name, value), Is.EqualTo(0),
+				$"this file system does not support {name}");
 
 			RobustFile.WriteAllText(_path, "new");
 
-			var result = new byte[list.Length];
-			Assert.That(Syscall.getxattr(_path, name, result), Is.EqualTo(list.Length));
-			Assert.That(result, Is.EqualTo(list));
+			var result = new byte[value.Length];
+			Assert.That(Syscall.getxattr(_path, name, result), Is.EqualTo(value.Length));
+			Assert.That(result, Is.EqualTo(value));
 			AssertOnlyTargetRemains("new");
 		}
 
