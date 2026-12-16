@@ -17,6 +17,20 @@ using static System.Windows.Forms.MessageBoxIcon;
 
 namespace SIL.Windows.Forms.Privacy
 {
+	/// <summary>
+	/// A dialog that allows the user to enable or disable analytics tracking for the current
+	/// product, and optionally apply that decision globally to other desktop software published
+	/// by the same organization.
+	/// </summary>
+	/// <remarks>
+	/// NOTE: The layout and function of this dialog is similar to the installer's PrivacyDlg in
+	/// Analytics.wxs (SIL.Installer) — but the global checkbox/note wording here is intentionally
+	/// different. Because the user typically interacts with this dialog only after making some
+	/// kind of prior decision (in this or another product, often via the installer), the global
+	/// checkbox in this dialog is only enabled when the product-level decision is changed;
+	/// therefore the "Apply this change..." wording is more meaningful and accurate here than
+	/// the wording used in the installer version of the dialog.
+	/// </remarks>
 	public partial class PrivacyDlg : Form
 	{
 		private readonly bool _initialAnalyticsEnabledValue;
@@ -38,10 +52,6 @@ namespace SIL.Windows.Forms.Privacy
 
 			InitializeComponent();
 
-			// Substitute product/brand names into the localizable format strings.
-			// NOTE: The installer privacy dialog (Analytics.wxs in SIL.Installer) contains
-			// equivalent text that must be kept in sync manually if any of these strings change.
-			// The "apply globally" checkbox label intentionally differs from the WiX version.
 			_fmtDescription = _labelDescription.Text;
 			_fmtProductCheckboxLabel = _chkProductAnalytics.Text;
 			_fmtOrganizationCheckboxLabel = _chkPropagateDecisionGlobally.Text;
