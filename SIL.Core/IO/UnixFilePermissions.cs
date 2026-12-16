@@ -58,5 +58,33 @@ namespace SIL.IO
 				$"Could not set the permissions of \"{path}\": {Stdlib.GetLastError()}");
 			return false;
 		}
+
+		/// <summary>
+		/// Gets whether a new file given the owner and permission bits of this one could stand in for
+		/// it. Not so for a device or a pipe, a file that also has another name (a hard link), or one
+		/// with an access control list.
+		/// </summary>
+		internal static bool CanBeReproduced(string path)
+		{
+			return Syscall.stat(path, out Stat status) == 0
+				&& (status.st_mode & FilePermissions.S_IFMT) == FilePermissions.S_IFREG
+				&& status.st_nlink == 1
+				&& !(Platform.IsLinux
+					&& Syscall.getxattr(path, "system.posix_acl_access", Array.Empty<byte>()) > 0);
+		}
+
+		/// <summary>
+		/// Gives a file the owner, group and permission bits of another, returning false if that is
+		/// not allowed. Does nothing, successfully, on a platform without them.
+		/// </summary>
+		internal static bool TryCopyOwnerAndMode(string sourcePath, string destinationPath)
+		{
+			if (!Platform.IsUnix)
+				return true;
+
+			return Syscall.stat(sourcePath, out Stat status) == 0
+				&& Syscall.chown(destinationPath, status.st_uid, status.st_gid) == 0
+				&& TrySetMode(destinationPath, (uint) status.st_mode);
+		}
 	}
 }

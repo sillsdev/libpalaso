@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using NUnit.Framework;
 using SIL.IO;
 using SIL.TestUtilities;
 
-namespace SIL.WritingSystems.Tests
+namespace SIL.Tests.IO
 {
 	[TestFixture]
 	public class AtomicFileReplacementTests
@@ -129,6 +131,49 @@ namespace SIL.WritingSystems.Tests
 
 				Assert.That(File.ReadAllText(targetPath), Is.EqualTo("previous contents"));
 				Assert.That(Directory.GetFiles(folder.Path, "*.bak"), Is.Empty);
+			}
+		}
+
+		/// <summary>
+		/// Some network drives refuse to replace a file that they let this user write to.
+		/// </summary>
+		[Test]
+		[Platform(Exclude = "Linux,MacOsX", Reason = "access rules exist only on Windows")]
+		public void SwapIntoPlace_TargetMayBeWrittenButNotReplaced_CopiesAndLeavesNothingElse()
+		{
+			using (var folder = TemporaryFolder.Create(TestContext.CurrentContext))
+			{
+				string targetPath = Path.Combine(folder.Path, "target.txt");
+				File.WriteAllText(targetPath, "previous contents");
+				string tempPath = AtomicFileReplacement.GetTempPath(targetPath, "tmp");
+				File.WriteAllText(tempPath, "new contents");
+
+				var user = WindowsIdentity.GetCurrent().User;
+				var folderInfo = new DirectoryInfo(folder.Path);
+				var folderSecurity = folderInfo.GetAccessControl();
+				var folderRule = new FileSystemAccessRule(user,
+					FileSystemRights.DeleteSubdirectoriesAndFiles, AccessControlType.Deny);
+				folderSecurity.AddAccessRule(folderRule);
+				folderInfo.SetAccessControl(folderSecurity);
+				var file = new FileInfo(targetPath);
+				var fileSecurity = file.GetAccessControl();
+				var fileRule = new FileSystemAccessRule(user, FileSystemRights.Delete, AccessControlType.Deny);
+				fileSecurity.AddAccessRule(fileRule);
+				file.SetAccessControl(fileSecurity);
+				try
+				{
+					AtomicFileReplacement.SwapIntoPlace(tempPath, targetPath);
+
+					Assert.That(File.ReadAllText(targetPath), Is.EqualTo("new contents"));
+					Assert.That(Directory.GetFiles(folder.Path), Is.EqualTo(new[] { targetPath }));
+				}
+				finally
+				{
+					fileSecurity.RemoveAccessRule(fileRule);
+					file.SetAccessControl(fileSecurity);
+					folderSecurity.RemoveAccessRule(folderRule);
+					folderInfo.SetAccessControl(folderSecurity);
+				}
 			}
 		}
 
