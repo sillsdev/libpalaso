@@ -12,14 +12,16 @@ namespace SIL.IO
 	/// interrupted part way through cannot leave the file truncated or missing.
 	/// </summary>
 	/// <remarks>
-	/// Call the Unix classes only behind a test of Platform.IsUnix, even those that do nothing on
-	/// Windows: calling them loads Mono.Unix, which a Windows program may not have installed.
-	///
-	/// SIL.WritingSystems calls this class too, and a program can have an older version of that than of
-	/// SIL.Core. Do not rename or remove what it calls.
+	/// To write text, bytes or lines, call <see cref="RobustFile"/>, which does this itself. This class
+	/// is for a caller that writes the new contents in its own way, such as to a stream: write them to
+	/// the path that <see cref="GetTempPath"/> gives, flush them to the disk, and call
+	/// <see cref="SwapIntoPlace"/>. If any of that throws, call <see cref="DeleteIfPresent"/>.
 	/// </remarks>
-	internal static class AtomicFileReplacement
+	public static class AtomicFileReplacement
 	{
+		// Call the Unix classes only behind a test of Platform.IsUnix, even those that do nothing on
+		// Windows: calling them loads Mono.Unix, which a Windows program may not have installed.
+
 		private static readonly int s_processId = GetCurrentProcessId();
 
 		private static int GetCurrentProcessId()
@@ -204,7 +206,7 @@ namespace SIL.IO
 		/// Extension for the temporary file, without a leading dot. It must be one that nothing
 		/// searching the directory looks for, so that a leftover is ignored rather than read.
 		/// </param>
-		internal static string GetTempPath(string targetPath, string extension)
+		public static string GetTempPath(string targetPath, string extension)
 		{
 			return $"{targetPath}.{s_processId}.{Guid.NewGuid():N}.{extension}";
 		}
@@ -216,7 +218,7 @@ namespace SIL.IO
 		/// in place has the permission bits of the replacement; on Windows, it has the access rules,
 		/// attributes and creation time of the file that was there.
 		/// </summary>
-		internal static void SwapIntoPlace(string tempPath, string targetPath)
+		public static void SwapIntoPlace(string tempPath, string targetPath)
 		{
 			// The replacement was created under whatever mask the caller intended, so its permission
 			// bits are the ones to keep, and a swap done by copying does not. Read them before the
@@ -557,7 +559,7 @@ namespace SIL.IO
 		/// Removes a temporary or backup file that is no longer needed, if it is there. A failure is
 		/// only traced, because nothing reads a file at this path.
 		/// </summary>
-		internal static void DeleteIfPresent(string tempPath)
+		public static void DeleteIfPresent(string tempPath)
 		{
 			try
 			{

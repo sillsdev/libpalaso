@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- [SIL.Core] `AtomicFileReplacement`, with `GetTempPath`, `SwapIntoPlace` and `DeleteIfPresent`, for code that writes a file's new contents to a temporary file itself and then swaps it into place, so that an interruption cannot leave the file truncated or missing.
+
 ### Changed
 
 - [SIL.WritingSystems] Updated icu.net to 4.0.1-beta.2, which closes the native ICU collator when a `RuleBasedCollator` is disposed or finalized.
