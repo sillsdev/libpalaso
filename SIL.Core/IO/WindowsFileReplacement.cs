@@ -5,6 +5,9 @@ using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Text;
+using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
 namespace SIL.IO
@@ -16,18 +19,23 @@ namespace SIL.IO
 	internal static class WindowsFileReplacement
 	{
 		private const int ErrorAccessDenied = 5;
+		private const int OwnerSecurityInformation = 1;
 		private const int DaclSecurityInformation = 4;
 		private const int MoveFileReplaceExisting = 1;
 		private const int MoveFileWriteThrough = 8;
 		private const uint GenericReadWrite = 0xC0000000;
 		private const uint Delete = 0x00010000;
 		private const int OpenExisting = 3;
+		private const int ShareAll = 7;
+		private static readonly IntPtr s_invalidHandle = new IntPtr(-1);
 
-		// Only the needed field of BY_HANDLE_FILE_INFORMATION.
+		// Only the needed fields of BY_HANDLE_FILE_INFORMATION.
 		[StructLayout(LayoutKind.Explicit, Size = 52)]
 		private struct FileInformation
 		{
+			[FieldOffset(28)] public uint VolumeSerialNumber;
 			[FieldOffset(40)] public uint NumberOfLinks;
+			[FieldOffset(44)] public ulong FileIndex;
 		}
 
 		[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CreateFileW")]
@@ -42,6 +50,10 @@ namespace SIL.IO
 		[return: MarshalAs(UnmanagedType.Bool)]
 		private static extern bool MoveFileEx(string existingPath, string newPath, int flags);
 
+		[DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateHardLinkW")]
+		[return: MarshalAs(UnmanagedType.Bool)]
+		private static extern bool CreateHardLink(string newPath, string existingPath, IntPtr security);
+
 		[DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "GetFileSecurityW")]
 		[return: MarshalAs(UnmanagedType.Bool)]
 		private static extern bool GetFileSecurity(string path, int information, byte[] descriptor,
@@ -50,6 +62,14 @@ namespace SIL.IO
 		[DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SetFileSecurityW")]
 		[return: MarshalAs(UnmanagedType.Bool)]
 		private static extern bool SetFileSecurity(string path, int information, byte[] descriptor);
+
+		[DllImport("kernel32.dll", SetLastError = true)]
+		[return: MarshalAs(UnmanagedType.Bool)]
+		private static extern bool DeviceIoControl(SafeFileHandle file, int code, ref short input,
+			int inputLength, IntPtr output, int outputLength, out int returned, IntPtr overlapped);
+
+		[DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindFirstFileW")]
+		private static extern IntPtr FindFirstFile(string path, byte[] file);
 
 		[DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindFirstStreamW")]
 		private static extern IntPtr FindFirstStream(string path, int level, byte[] stream, int flags);
@@ -69,8 +89,18 @@ namespace SIL.IO
 		internal static bool IsOrdinaryFileName(string path)
 		{
 			path = Path.GetFullPath(path);
-			return !path.StartsWith(@"\\.\", StringComparison.Ordinal)
-				&& path.LastIndexOf(':') < path.LastIndexOf('\\');
+			string fileName = path.Substring(path.LastIndexOf('\\') + 1);
+			const string devicePrefix = @"\\.\";
+			if (fileName == "" || fileName.IndexOf(':') >= 0
+				|| path.StartsWith(devicePrefix, StringComparison.Ordinal))
+				return false;
+			// The name is checked by itself too, because GetFullPath does not see a device in a
+			// network folder, where a file with that name can be made but hardly deleted. The names of
+			// devices are short, and a long name after the current directory could be too long a path.
+			const int maxDeviceNameLength = 8;
+			string baseName = fileName.Split('.')[0];
+			return baseName.Length == 0 || baseName.Length > maxDeviceNameLength
+				|| !Path.GetFullPath(baseName).StartsWith(devicePrefix, StringComparison.Ordinal);
 		}
 
 		/// <summary>
@@ -88,10 +118,46 @@ namespace SIL.IO
 						&& information.NumberOfLinks == 1;
 
 				Exception error = LastError(path);
-				if (error is UnauthorizedAccessException)
-					return false;
-				throw error;
+				if (IsInUse(error))
+					throw error;
+				return false;
 			}
+		}
+
+		internal static bool IsInUse(Exception error)
+		{
+			const int errorSharingViolation = unchecked((int) 0x80070020);
+			const int errorLockViolation = unchecked((int) 0x80070021);
+			return error.HResult == errorSharingViolation || error.HResult == errorLockViolation;
+		}
+
+		/// <summary>
+		/// Gives a file a second name on the same drive. Returns false if the file system cannot.
+		/// </summary>
+		internal static bool TryAddName(string existingPath, string newPath)
+		{
+			return CreateHardLink(AllowLongPath(newPath), AllowLongPath(existingPath), IntPtr.Zero);
+		}
+
+		/// <summary>
+		/// Gets whether two paths lead to one file, for example because one has a short name in it or
+		/// is a hard link.
+		/// </summary>
+		internal static bool AreSameFile(string path1, string path2)
+		{
+			return TryGetInformation(path1, out FileInformation file1)
+				&& TryGetInformation(path2, out FileInformation file2)
+				&& file1.VolumeSerialNumber == file2.VolumeSerialNumber
+				&& file1.FileIndex == file2.FileIndex;
+		}
+
+		private static bool TryGetInformation(string path, out FileInformation information)
+		{
+			information = default;
+			// Asking for no access to the contents works even if the file is in use.
+			using (SafeFileHandle file = CreateFile(AllowLongPath(path), 0, ShareAll, IntPtr.Zero,
+				OpenExisting, 0, IntPtr.Zero))
+				return !file.IsInvalid && GetFileInformationByHandle(file, out information);
 		}
 
 		/// <summary>
@@ -101,7 +167,7 @@ namespace SIL.IO
 		{
 			var stream = new byte[600]; // WIN32_FIND_STREAM_DATA, whose fields are not needed
 			IntPtr search = FindFirstStream(AllowLongPath(path), 0, stream, 0);
-			if (search == new IntPtr(-1))
+			if (search == s_invalidHandle)
 				return false; // the file system has none
 			try
 			{
@@ -114,49 +180,122 @@ namespace SIL.IO
 		}
 
 		/// <summary>
+		/// Gives a file the creation time, attributes and compression of another, but does not make it
+		/// read-only.
+		/// </summary>
+		internal static void CopyProperties(FileInfo source, string destinationPath)
+		{
+			File.SetCreationTimeUtc(destinationPath, source.CreationTimeUtc);
+			if ((source.Attributes & FileAttributes.Compressed) != 0)
+				Compress(destinationPath);
+			File.SetAttributes(destinationPath, source.Attributes & ~FileAttributes.ReadOnly);
+		}
+
+		private static void Compress(string path)
+		{
+			const int setCompression = 0x9C040; // FSCTL_SET_COMPRESSION
+			short defaultFormat = 1;
+			using (var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+			{
+				// If this fails, the file takes more room, and that is all.
+				DeviceIoControl(stream.SafeFileHandle, setCompression, ref defaultFormat, sizeof(short),
+					IntPtr.Zero, 0, out _, IntPtr.Zero);
+			}
+		}
+
+		/// <summary>
+		/// Gives a path the file name that the disk has. The path can differ from it in case, or be a
+		/// short name (LONGNA~1.TXT), and a rename to that would change the name.
+		/// </summary>
+		internal static string UseNameOnDisk(string path)
+		{
+			const int nameOffset = 44; // of cFileName in WIN32_FIND_DATA
+			const int nameLength = 260 * sizeof(char);
+			var file = new byte[592];
+			path = Path.GetFullPath(path);
+			IntPtr search = FindFirstFile(AllowLongPath(path), file);
+			if (search == s_invalidHandle)
+				return path;
+			FindClose(search);
+			string name = Encoding.Unicode.GetString(file, nameOffset, nameLength);
+			return Path.Combine(Path.GetDirectoryName(path), name.Substring(0, name.IndexOf('\0')));
+		}
+
+		/// <summary>
+		/// Replaces the access rules of a file that this user owns with one that allows the owner
+		/// everything. An owner may always do this. A failure is ignored. Does nothing to a file with
+		/// another name, which would get the same rules.
+		/// </summary>
+		internal static void AllowOwnerEverything(string path)
+		{
+			if (!TryGetInformation(path, out FileInformation information) || information.NumberOfLinks != 1)
+				return;
+			var descriptor = new RawSecurityDescriptor("D:P(A;;FA;;;OW)");
+			var rules = new byte[descriptor.BinaryLength];
+			descriptor.GetBinaryForm(rules, 0);
+			SetFileSecurity(AllowLongPath(path), DaclSecurityInformation, rules);
+		}
+
+		/// <summary>
+		/// Gives a new file the access rules of another. Returns false if that is not allowed or they
+		/// have different owners: giving a file away takes a privilege.
+		/// </summary>
+		internal static bool TryCopyAccessRules(string sourcePath, string destinationPath)
+		{
+			const int both = OwnerSecurityInformation | DaclSecurityInformation;
+			byte[] source = GetSecurity(sourcePath, both);
+			byte[] destination = GetSecurity(destinationPath, both);
+			if (AreSame(source, destination))
+				return true;
+			if (new RawSecurityDescriptor(source, 0).Owner != new RawSecurityDescriptor(destination, 0).Owner)
+				return false;
+			try
+			{
+				SetAccessRules(destinationPath, source); // ignores the owner
+				return true;
+			}
+			catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+			{
+				return false;
+			}
+		}
+
+		/// <summary>
 		/// Gives a file the access rules of another.
 		/// </summary>
 		internal static void CopyAccessRules(string sourcePath, string destinationPath)
 		{
-			byte[] rules = GetAccessRules(sourcePath);
-			if (rules != null) // it is where the file system has none
+			byte[] rules = GetSecurity(sourcePath, DaclSecurityInformation);
+			// On a network drive, this user may be refused even a change that changes nothing.
+			if (!AreSame(rules, GetSecurity(destinationPath, DaclSecurityInformation)))
 				SetAccessRules(destinationPath, rules);
 		}
 
+		// The file system may have no owners and rules, and they are then null.
+		private static bool AreSame(byte[] security1, byte[] security2)
+		{
+			return security1 == null || security2 == null || security1.SequenceEqual(security2);
+		}
+
 		/// <summary>
-		/// Renames a file over an existing one, whose access rules, attributes and creation time it
-		/// takes on. If this throws, the existing one is untouched.
+		/// Renames a file over an existing one, whose access rules, attributes, compression and creation
+		/// time it takes on. If this throws, the existing one is untouched.
 		/// </summary>
 		/// <exception cref="IOException">The existing file is in use.</exception>
 		internal static void RenameOver(string sourcePath, string destinationPath)
 		{
 			var destination = new FileInfo(destinationPath);
 			if (destination.Exists) // another process can have deleted it
-			{
-				File.SetCreationTimeUtc(sourcePath, destination.CreationTimeUtc);
-				File.SetAttributes(sourcePath, destination.Attributes & ~FileAttributes.ReadOnly);
-			}
+				CopyProperties(destination, sourcePath);
 
-			byte[] ownRules = GetAccessRules(sourcePath);
-			byte[] rules = GetAccessRules(destinationPath);
-			// They are null where the file system has none.
-			bool rulesDiffer = ownRules != null && rules != null && !rules.SequenceEqual(ownRules);
+			byte[] ownRules = GetSecurity(sourcePath, DaclSecurityInformation);
+			byte[] rules = GetSecurity(destinationPath, DaclSecurityInformation);
+			bool rulesDiffer = !AreSame(rules, ownRules);
 			if (rulesDiffer)
 				SetAccessRules(sourcePath, rules);
 			try
 			{
-				if (TryRenameOver(sourcePath, destinationPath, out Exception error))
-					return;
-				if (error is UnauthorizedAccessException)
-				{
-					// Windows says that access is denied even if the file is only in use. Opening it
-					// tells the two apart, by throwing an IOException if it is in use.
-					using (new FileStream(destinationPath, FileMode.Open, FileAccess.Read, FileShare.None)) { }
-					// It may have been in use until just now.
-					if (TryRenameOver(sourcePath, destinationPath, out error))
-						return;
-				}
-				throw error;
+				Rename(sourcePath, destinationPath);
 			}
 			catch
 			{
@@ -167,12 +306,37 @@ namespace SIL.IO
 			}
 		}
 
-		private static bool TryRenameOver(string sourcePath, string destinationPath, out Exception error)
+		/// <summary>
+		/// Renames a file, over any existing one.
+		/// </summary>
+		/// <exception cref="IOException">The existing file is in use.</exception>
+		internal static void Rename(string sourcePath, string destinationPath)
 		{
-			bool renamed = MoveFileEx(AllowLongPath(sourcePath), AllowLongPath(destinationPath),
-				MoveFileReplaceExisting | MoveFileWriteThrough);
-			error = renamed ? null : LastError(destinationPath);
-			return renamed;
+			const int maxAttempts = 10;
+			const int maxShortWaits = 4; // the caller's own retries wait longer
+			for (int attempt = 1; ; attempt++)
+			{
+				if (MoveFileEx(AllowLongPath(sourcePath), AllowLongPath(destinationPath),
+					MoveFileReplaceExisting | MoveFileWriteThrough))
+					return;
+				Exception error = LastError(destinationPath);
+				if (!(error is UnauthorizedAccessException) || attempt == maxAttempts)
+					throw error;
+
+				// Windows says that access is denied even if the file is only in use. Opening it tells
+				// the two apart. If it is not in use, it may have been until just now, and a file that
+				// others open all the time can do this repeatedly.
+				try
+				{
+					if (File.Exists(destinationPath))
+						new FileStream(destinationPath, FileMode.Open, FileAccess.Read, FileShare.None).Dispose();
+				}
+				catch (IOException e) when (IsInUse(e) && attempt <= maxShortWaits)
+				{
+					// Most programs close a file as soon as they have read it.
+					Thread.Sleep(5);
+				}
+			}
 		}
 
 		/// <summary>
@@ -190,20 +354,16 @@ namespace SIL.IO
 				throw LastError(path);
 		}
 
-		private static byte[] GetAccessRules(string path)
+		private static byte[] GetSecurity(string path, int information)
 		{
 			path = AllowLongPath(path);
-			var rules = new byte[1024]; // usually enough, which saves asking for the length first
-			bool done = GetFileSecurity(path, DaclSecurityInformation, rules, rules.Length, out int length);
-			if (!done && length > rules.Length)
-			{
-				rules = new byte[length];
-				done = GetFileSecurity(path, DaclSecurityInformation, rules, length, out length);
-			}
-			if (!done)
-				return null;
-			Array.Resize(ref rules, length);
-			return rules;
+			// Do not save the first call by passing a buffer that is usually big enough: on a network
+			// drive, a call that succeeds gives a length of 0.
+			GetFileSecurity(path, information, null, 0, out int length);
+			var security = new byte[length];
+			return length > 0 && GetFileSecurity(path, information, security, length, out _)
+				? security
+				: null;
 		}
 
 		/// <summary>

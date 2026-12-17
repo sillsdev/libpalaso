@@ -3,16 +3,44 @@
 using System;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Mono.Unix.Native;
 using SIL.PlatformUtilities;
 
 namespace SIL.IO
 {
 	/// <summary>
-	/// The Unix calls needed to let one file take the place of another.
+	/// The Unix calls needed to let one file take the place of another. Call them, except
+	/// IsAvailable, only behind a test of Platform.IsUnix.
 	/// </summary>
 	internal static class UnixFileReplacement
 	{
+		/// <summary>
+		/// Gets whether the Unix calls work. Mono.Unix has a native library, which does not exist for
+		/// every system (Alpine Linux, for one) and may not be installed.
+		/// </summary>
+		internal static bool IsAvailable => s_isAvailable.Value;
+
+		private static readonly Lazy<bool> s_isAvailable = new Lazy<bool>(() =>
+		{
+			try
+			{
+				return CanCallUnix();
+			}
+			catch (Exception e)
+			{
+				Trace.TraceWarning($"Files are written in place, because Mono.Unix does not work: {e.Message}");
+				return false;
+			}
+		});
+
+		// Not inlined, so that what it throws while it is compiled can be caught.
+		[MethodImpl(MethodImplOptions.NoInlining)]
+		private static bool CanCallUnix()
+		{
+			return Syscall.stat("/", out _) == 0;
+		}
+
 		/// <summary>
 		/// Gets whether a new file given the owner and permission bits of this one could stand in for
 		/// it. Not so for a device or a pipe, a file that also has another name (a hard link), or one
@@ -36,13 +64,10 @@ namespace SIL.IO
 
 		/// <summary>
 		/// Waits until the names of the files in a directory are on the disk, so that a power failure
-		/// cannot undo a rename. Does nothing on a platform where renaming can wait for that itself.
+		/// cannot undo a rename. (On Windows, renaming can wait for that itself.)
 		/// </summary>
 		internal static void FlushDirectory(string path)
 		{
-			if (!Platform.IsUnix)
-				return;
-
 			int directory = Syscall.open(path, OpenFlags.O_RDONLY);
 			if (directory < 0 || Syscall.fsync(directory) != 0)
 				Trace.TraceInformation($"Could not flush \"{path}\": {Stdlib.GetLastError()}");
@@ -52,13 +77,10 @@ namespace SIL.IO
 
 		/// <summary>
 		/// Gives a file the owner, group and permission bits of another, returning false if that is
-		/// not allowed. Does nothing, successfully, on a platform without them.
+		/// not allowed.
 		/// </summary>
 		internal static bool TryCopyOwnerAndMode(string sourcePath, string destinationPath)
 		{
-			if (!Platform.IsUnix)
-				return true;
-
 			return Syscall.stat(sourcePath, out Stat status) == 0
 				&& Syscall.chown(destinationPath, unchecked((int) status.st_uid),
 					unchecked((int) status.st_gid)) == 0

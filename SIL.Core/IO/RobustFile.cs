@@ -39,7 +39,7 @@ namespace SIL.IO
 	/// </summary>
 	public static class RobustFile
 	{
-		private const int FileStreamBufferSize = 4096; // FileStream.DefaultBufferSize, unfortunately not public.
+		internal const int FileStreamBufferSize = 4096; // FileStream.DefaultBufferSize, unfortunately not public.
 
 		// This is just a guess at a buffer size that should make copying reasonably efficient without
 		// being too hard to allocate.
@@ -361,7 +361,9 @@ namespace SIL.IO
 				foreach (var line in contents)
 					writer.WriteLine(line);
 			}
-			WriteAllBytes(path, buffer.ToArray()); // ToArray works on a closed MemoryStream
+			var bytes = buffer.ToArray(); // works on a closed MemoryStream
+			AtomicFileReplacement.Write(path, stream => stream.Write(bytes, 0, bytes.Length),
+				evenIfOpen: true);
 		}
 
 		public static FileSecurity GetAccessControl(string filePath)

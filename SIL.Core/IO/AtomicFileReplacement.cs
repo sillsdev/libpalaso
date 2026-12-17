@@ -11,6 +11,13 @@ namespace SIL.IO
 	/// Builds a file's new contents alongside the old one and swaps the two, so that a writer that is
 	/// interrupted part way through cannot leave the file truncated or missing.
 	/// </summary>
+	/// <remarks>
+	/// Call the Unix classes only behind a test of Platform.IsUnix, even those that do nothing on
+	/// Windows: calling them loads Mono.Unix, which a Windows program may not have installed.
+	///
+	/// SIL.WritingSystems calls this class too, and a program can have an older version of that than of
+	/// SIL.Core. Do not rename or remove what it calls.
+	/// </remarks>
 	internal static class AtomicFileReplacement
 	{
 		private static readonly int s_processId = GetCurrentProcessId();
@@ -28,10 +35,35 @@ namespace SIL.IO
 		/// </summary>
 		/// <param name="writeContents">Writes the contents. It is called again if it fails with an
 		/// IOException.</param>
-		internal static void Write(string path, Action<Stream> writeContents)
+		/// <param name="evenIfOpen">Write in place, as File.WriteAllLines does, if this user may not
+		/// read the file, or if another program goes on reading it and lets others write to it (as a
+		/// log viewer does).</param>
+		internal static void Write(string path, Action<Stream> writeContents, bool evenIfOpen = false)
 		{
+			bool wasInUse = false;
+			bool CanBeSwappedInNow()
+			{
+				try
+				{
+					return CanBeSwappedIn(path);
+				}
+				catch (UnauthorizedAccessException) when (evenIfOpen)
+				{
+					return false;
+				}
+				catch (IOException e) when (evenIfOpen && IsInUse(e))
+				{
+					// Wait once, because most programs (a virus scanner, for one) are soon done with it,
+					// and it can then be replaced.
+					if (wasInUse && CanBeWrittenWhileOpen(path))
+						return false;
+					wasInUse = true;
+					throw;
+				}
+			}
+
 			// Waiting here for a locked file keeps it from being waited for again at each later step.
-			if (RetryUtility.Retry(() => CanBeSwappedIn(path), memo: $"Write {path}"))
+			if (RetryUtility.Retry(CanBeSwappedInNow, memo: $"Write {path}"))
 			{
 				string tempPath = GetTempPath(path, "tmp");
 				try
@@ -51,9 +83,25 @@ namespace SIL.IO
 
 			RetryUtility.Retry(() =>
 			{
-				using (var stream = RobustFile.Create(path))
+				using (var stream = evenIfOpen
+					? new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read,
+						RobustFile.FileStreamBufferSize, FileOptions.WriteThrough)
+					: RobustFile.Create(path))
 					writeContents(stream);
 			}, memo: $"Write {path}");
+		}
+
+		private static bool CanBeWrittenWhileOpen(string path)
+		{
+			try
+			{
+				new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read).Dispose();
+				return true;
+			}
+			catch (IOException)
+			{
+				return false;
+			}
 		}
 
 		/// <summary>
@@ -65,6 +113,8 @@ namespace SIL.IO
 		private static bool CanBeSwappedIn(string path)
 		{
 			if (Platform.IsWindows && !WindowsFileReplacement.IsOrdinaryFileName(path))
+				return false;
+			if (Platform.IsUnix && !UnixFileReplacement.IsAvailable)
 				return false;
 			var file = new FileInfo(path);
 			if (!file.Exists)
@@ -108,8 +158,10 @@ namespace SIL.IO
 			using (stream)
 			{
 				// Before the contents go in, so that nobody can read them who could not read the
-				// original. (On Windows, the swap copies the access rules.)
-				if (Platform.IsUnix && File.Exists(path) && !UnixFileReplacement.TryCopyOwnerAndMode(path, tempPath))
+				// original.
+				if (File.Exists(path) && !(Platform.IsUnix
+					? UnixFileReplacement.TryCopyOwnerAndMode(path, tempPath)
+					: WindowsFileReplacement.TryCopyAccessRules(path, tempPath)))
 					return false;
 
 				writeContents(stream);
@@ -117,6 +169,18 @@ namespace SIL.IO
 				stream.Flush(true);
 			}
 			return true;
+		}
+
+		/// <summary>
+		/// Gets whether something failed because another program, or another part of this one, has the
+		/// file open.
+		/// </summary>
+		private static bool IsInUse(IOException e)
+		{
+			const int linuxWouldBlock = 11;
+			const int macWouldBlock = 35;
+			return WindowsFileReplacement.IsInUse(e)
+				|| Platform.IsUnix && (e.HResult == linuxWouldBlock || e.HResult == macWouldBlock);
 		}
 
 		/// <summary>
@@ -157,86 +221,142 @@ namespace SIL.IO
 			// The replacement was created under whatever mask the caller intended, so its permission
 			// bits are the ones to keep, and a swap done by copying does not. Read them before the
 			// swap consumes it, and put them back afterwards.
-			bool replacementMode = UnixFilePermissions.TryGetMode(tempPath, out uint mode);
+			uint mode = 0;
+			bool replacementMode = Platform.IsUnix && UnixFilePermissions.TryGetMode(tempPath, out mode);
 
-			if (File.Exists(targetPath))
-			{
+			if (File.Exists(targetPath) || !TryMoveToNewPath(tempPath, targetPath))
 				ReplaceExisting(tempPath, targetPath);
-			}
-			else
-			{
-				try
-				{
-					RobustFile.Move(tempPath, targetPath);
-				}
-				catch (IOException) when (File.Exists(targetPath))
-				{
-					// Another process created it after the check above.
-					ReplaceExisting(tempPath, targetPath);
-				}
-				catch (UnauthorizedAccessException)
-				{
-					// The folder lets this user create files but not rename or delete them, so the
-					// temporary file has to stay.
-					RobustFile.Copy(tempPath, targetPath, true);
-					DeleteIfPresent(tempPath);
-				}
-			}
 
 			if (replacementMode)
 				UnixFilePermissions.TrySetMode(targetPath, mode);
-			UnixFileReplacement.FlushDirectory(Path.GetDirectoryName(Path.GetFullPath(targetPath)));
+			if (Platform.IsUnix)
+				UnixFileReplacement.FlushDirectory(Path.GetDirectoryName(Path.GetFullPath(targetPath)));
+		}
+
+		/// <summary>
+		/// Puts a freshly written file where there is none. Returns false if another process has
+		/// created one there meanwhile.
+		/// </summary>
+		private static bool TryMoveToNewPath(string tempPath, string targetPath)
+		{
+			try
+			{
+				return RetryUtility.Retry(() =>
+				{
+					try
+					{
+						File.Move(tempPath, targetPath);
+						return true;
+					}
+					catch (IOException) when (File.Exists(targetPath))
+					{
+						return false;
+					}
+				}, memo: $"Move to {targetPath}");
+			}
+			catch (UnauthorizedAccessException)
+			{
+				// The folder lets this user create files but not rename them.
+				RobustFile.Copy(tempPath, targetPath, true);
+				DeleteIfPresent(tempPath);
+				return true;
+			}
 		}
 
 		/// <summary>
 		/// Does what File.Replace does on Windows, but without its moment when there is no file at the
-		/// destination. Returns false, with nothing changed, if only File.Replace can do it or report
-		/// what is wrong.
+		/// destination. Returns false, with the source and destination still in place, if only
+		/// File.Replace can do it or report what is wrong.
 		/// </summary>
 		internal static bool TryReplaceOnWindows(string sourcePath, string destinationPath,
 			string backupPath)
 		{
+			string newBackupPath = null;
 			try
 			{
 				if (!CanReplaceOnWindows(sourcePath, destinationPath, backupPath))
 					return false;
-				if (backupPath != null)
-				{
-					File.Copy(destinationPath, backupPath, true);
-					FlushToDisk(backupPath);
-					WindowsFileReplacement.CopyAccessRules(destinationPath, backupPath);
-				}
 				// The rename reaches the disk at once, so the contents must be there before it.
 				FlushToDisk(sourcePath);
+				if (backupPath != null)
+				{
+					// A second name keeps the old file itself when its first name goes to the new one.
+					newBackupPath = GetTempPath(backupPath, "tmp");
+					if (!WindowsFileReplacement.TryAddName(destinationPath, newBackupPath))
+						CopyForBackup(destinationPath, newBackupPath);
+				}
+				// As with File.Replace, the name takes the case that the caller gives it.
 				WindowsFileReplacement.RenameOver(sourcePath, destinationPath);
-				return true;
 			}
 			catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
 			{
+				DeleteIfPresent(newBackupPath);
 				return false;
+			}
+
+			// Only now, so that the previous backup survives if the rename fails.
+			if (backupPath != null)
+				PutBackupInPlace(newBackupPath, backupPath);
+			return true;
+		}
+
+		private static void CopyForBackup(string sourcePath, string newBackupPath)
+		{
+			File.Create(newBackupPath).Dispose();
+			// Before the contents go in, so that nobody can read them who could not before.
+			WindowsFileReplacement.CopyAccessRules(sourcePath, newBackupPath);
+			File.Copy(sourcePath, newBackupPath, true);
+			FlushToDisk(newBackupPath);
+			WindowsFileReplacement.CopyProperties(new FileInfo(sourcePath), newBackupPath);
+		}
+
+		/// <summary>
+		/// Puts a new backup in place of the previous one. CanReplaceOnWindows has found that this is
+		/// possible, so a failure means that another program has opened the previous one since. It is
+		/// only traced: the new contents are in place, and a caller told otherwise could undo that. The
+		/// new backup then keeps its temporary name.
+		/// </summary>
+		private static void PutBackupInPlace(string newBackupPath, string backupPath)
+		{
+			try
+			{
+				RetryUtility.Retry(() => WindowsFileReplacement.Rename(newBackupPath, backupPath),
+					memo: $"Replace {backupPath}");
+			}
+			catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+			{
+				Trace.TraceError($"Could not replace the backup \"{backupPath}\", so the previous contents are in \"{newBackupPath}\": {e.Message}");
 			}
 		}
 
 		/// <summary>
-		/// Gets whether a rename can replace a file without losing anything. This has to be known
-		/// before the previous backup is overwritten.
+		/// Gets whether a rename can replace a file without losing anything, and whether another can
+		/// replace the previous backup.
 		/// </summary>
-		/// <exception cref="IOException">The destination is in use.</exception>
+		/// <exception cref="IOException">One of the files is in use.</exception>
 		private static bool CanReplaceOnWindows(string sourcePath, string destinationPath,
 			string backupPath)
 		{
-			bool IsSource(string path) => string.Equals(Path.GetFullPath(path),
-				Path.GetFullPath(sourcePath), StringComparison.OrdinalIgnoreCase);
-
 			// A rename would replace a link itself, and would lose encryption and alternate streams.
 			const FileAttributes unsuitable = FileAttributes.ReparsePoint | FileAttributes.Encrypted;
 			return File.Exists(sourcePath) && File.Exists(destinationPath)
-				&& !IsSource(destinationPath) && (backupPath == null || !IsSource(backupPath))
+				&& !WindowsFileReplacement.AreSameFile(sourcePath, destinationPath)
 				&& string.Equals(Path.GetPathRoot(Path.GetFullPath(sourcePath)),
 					Path.GetPathRoot(Path.GetFullPath(destinationPath)), StringComparison.OrdinalIgnoreCase)
 				&& (File.GetAttributes(destinationPath) & unsuitable) == 0
+				&& WindowsFileReplacement.CanBeReplaced(sourcePath)
 				&& WindowsFileReplacement.CanBeReplaced(destinationPath)
-				&& !WindowsFileReplacement.HasAlternateStreams(destinationPath);
+				&& !WindowsFileReplacement.HasAlternateStreams(destinationPath)
+				&& (backupPath == null || CanBeBackup(backupPath, sourcePath, destinationPath));
+		}
+
+		private static bool CanBeBackup(string backupPath, string sourcePath, string destinationPath)
+		{
+			if (!File.Exists(backupPath))
+				return !string.IsNullOrWhiteSpace(backupPath) && !Directory.Exists(backupPath);
+			return !WindowsFileReplacement.AreSameFile(backupPath, sourcePath)
+				&& !WindowsFileReplacement.AreSameFile(backupPath, destinationPath)
+				&& WindowsFileReplacement.CanBeReplaced(backupPath);
 		}
 
 		private static void FlushToDisk(string path)
@@ -259,7 +379,7 @@ namespace SIL.IO
 					// even if no backup is asked for, and a process killed at that moment leaves
 					// nothing at the target's path. On Unix, without a backup, it is a single rename.
 					if (Platform.IsWindows)
-						WindowsFileReplacement.RenameOver(tempPath, targetPath);
+						WindowsFileReplacement.RenameOver(tempPath, WindowsFileReplacement.UseNameOnDisk(targetPath));
 					else
 						File.Replace(tempPath, targetPath, null);
 				}, memo: $"Replace {targetPath}");
@@ -286,6 +406,12 @@ namespace SIL.IO
 			string backupPath = GetTempPath(targetPath, "bak");
 			try
 			{
+				if (Platform.IsWindows)
+				{
+					// Before the contents go in, so that nobody can read them who could not before.
+					File.Create(backupPath).Dispose();
+					WindowsFileReplacement.TryCopyAccessRules(targetPath, backupPath);
+				}
 				RobustFile.Copy(targetPath, backupPath, true);
 			}
 			catch
@@ -341,8 +467,18 @@ namespace SIL.IO
 		{
 			try
 			{
-				if (File.Exists(tempPath))
+				if (!File.Exists(tempPath))
+					return;
+				try
+				{
 					RobustFile.Delete(tempPath);
+				}
+				catch (UnauthorizedAccessException) when (Platform.IsWindows)
+				{
+					// The folder lets this user create files but not delete them.
+					WindowsFileReplacement.AllowOwnerEverything(tempPath);
+					RobustFile.Delete(tempPath);
+				}
 			}
 			catch (Exception e)
 			{
