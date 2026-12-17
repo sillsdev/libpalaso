@@ -257,6 +257,20 @@ namespace SIL.Tests.IO
 			AssertOnlyTargetRemains("n");
 		}
 
+		[TestCase(" .txt")]
+		[TestCase(".txt")]
+		[TestCase("console.txt")]
+		public void Write_UnusualName_Writes(string name)
+		{
+			File.Delete(_path);
+			_path = Path.Combine(_folder.Path, name);
+
+			RobustFile.WriteAllText(_path, "old contents");
+			RobustFile.WriteAllText(_path, "new");
+
+			AssertOnlyTargetRemains("new");
+		}
+
 		[TestCase(false)]
 		[TestCase(true)]
 		[Platform(Exclude = Unix, Reason = "only Windows has device names")]

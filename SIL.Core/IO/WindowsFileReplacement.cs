@@ -7,6 +7,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
@@ -28,6 +29,10 @@ namespace SIL.IO
 		private const int OpenExisting = 3;
 		private const int ShareAll = 7;
 		private static readonly IntPtr s_invalidHandle = new IntPtr(-1);
+		// An extension or spaces after the name of a device make no difference.
+		private static readonly Regex s_deviceName = new Regex(
+			@"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[0-9\u00b9\u00b2\u00b3]) *(\.|$)",
+			RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
 		// Only the needed fields of BY_HANDLE_FILE_INFORMATION.
 		[StructLayout(LayoutKind.Explicit, Size = 52)]
@@ -90,17 +95,11 @@ namespace SIL.IO
 		{
 			path = Path.GetFullPath(path);
 			string fileName = path.Substring(path.LastIndexOf('\\') + 1);
-			const string devicePrefix = @"\\.\";
-			if (fileName == "" || fileName.IndexOf(':') >= 0
-				|| path.StartsWith(devicePrefix, StringComparison.Ordinal))
-				return false;
-			// The name is checked by itself too, because GetFullPath does not see a device in a
-			// network folder, where a file with that name can be made but hardly deleted. The names of
-			// devices are short, and a long name after the current directory could be too long a path.
-			const int maxDeviceNameLength = 8;
-			string baseName = fileName.Split('.')[0];
-			return baseName.Length == 0 || baseName.Length > maxDeviceNameLength
-				|| !Path.GetFullPath(baseName).StartsWith(devicePrefix, StringComparison.Ordinal);
+			// The name is checked too, because GetFullPath does not see a device in a network folder,
+			// where a file with that name can be made but hardly deleted.
+			return fileName != "" && fileName.IndexOf(':') < 0
+				&& !path.StartsWith(@"\\.\", StringComparison.Ordinal)
+				&& !s_deviceName.IsMatch(fileName);
 		}
 
 		/// <summary>
