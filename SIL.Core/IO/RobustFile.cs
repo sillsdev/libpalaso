@@ -8,6 +8,7 @@ using System.Security.AccessControl;
 using System.Text;
 using JetBrains.Annotations;
 using SIL.Code;
+using SIL.PlatformUtilities;
 
 namespace SIL.IO
 {
@@ -24,8 +25,8 @@ namespace SIL.IO
 	/// all the way to something persistent.
 	///
 	/// WriteThrough does not help a process that stops after emptying a file and before writing it,
-	/// so the WriteAll methods build the new contents of an existing file beside it and swap them in
-	/// (BL-17519).
+	/// so the WriteAll methods build the new contents in another file beside it and swap them in, and
+	/// Replace leaves no moment without a file (BL-17519).
 	///
 	/// The reason some methods are included here but not implemented differently from
 	/// System.IO.File is that this class is intended as a full replacement for System.IO.File.
@@ -224,12 +225,19 @@ namespace SIL.IO
 			return RetryUtility.Retry(() => File.ReadAllText(path, encoding), memo:$"ReadAllText {path},{encoding}");
 		}
 
+		/// <summary>
+		/// Replaces a file with another, as File.Replace does. On Windows, where File.Replace first
+		/// renames the old file away, this uses a single rename if it can, so that an interruption (a
+		/// crash, a killed process, a power failure) cannot leave the destination missing.
+		/// </summary>
 		public static void Replace(string sourceFileName, string destinationFileName, string destinationBackupFileName)
 		{
-			// I haven't tried to make this WriteThrough; not sure how to do that while keeping all the
-			// clever properties Replace has.
 			RetryUtility.Retry(() =>
 			{
+				if (Platform.IsWindows && AtomicFileReplacement.TryReplaceOnWindows(sourceFileName,
+					destinationFileName, destinationBackupFileName))
+					return;
+
 				try
 				{
 					File.Replace(sourceFileName, destinationFileName, destinationBackupFileName);
@@ -271,10 +279,11 @@ namespace SIL.IO
 		}
 
 		/// <summary>
-		/// Writes a file so that, if it already exists, an interruption (a crash, a killed process, a
-		/// power failure) leaves either its old contents or the new ones. A file that cannot be
-		/// replaced without side effects (for example, a symbolic link, or a file in a folder where
-		/// this user may not create others) is written in place, without that protection.
+		/// Writes a file so that an interruption (a crash, a killed process, a power failure) leaves
+		/// either what was there before (the old contents, or no file) or all of the new contents. A
+		/// file that cannot be replaced without side effects (for example, a symbolic link, or a file
+		/// in a folder where this user may not create others) is written in place, without that
+		/// protection.
 		/// </summary>
 		public static void WriteAllBytes(string path, byte[] bytes)
 		{

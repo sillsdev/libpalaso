@@ -20,8 +20,8 @@ using SIL.TestUtilities;
 namespace SIL.Tests.IO
 {
 	/// <summary>
-	/// Tests what the RobustFile.WriteAll methods do to a file that already exists, and to the folder
-	/// that it is in.
+	/// Tests what the RobustFile.WriteAll methods and RobustFile.Replace do to a file that already
+	/// exists or does not exist yet, and to the folder that it is in.
 	/// </summary>
 	[TestFixture]
 	public class RobustFileWriteTests
@@ -63,11 +63,49 @@ namespace SIL.Tests.IO
 				.SetArgDisplayNames("WriteAllLines");
 		}
 
-		private void MakeLink(string option, string link)
+		private void MakeSymbolicLink(string link)
+		{
+			if (Platform.IsWindows)
+			{
+				RunMakeLink("", link);
+				// File.Exists may say no if the target is missing.
+				Assume.That(Directory.GetFiles(_folder.Path), Does.Contain(link),
+					"this user may not create symbolic links");
+			}
+			else
+				Assert.That(Syscall.symlink(_path, link), Is.EqualTo(0));
+		}
+
+		private void MakeHardLink(string link)
+		{
+			if (Platform.IsWindows)
+				RunMakeLink("/H", link);
+			else
+				Assert.That(Syscall.link(_path, link), Is.EqualTo(0));
+			Assert.That(File.Exists(link), Is.True);
+		}
+
+		private void RunMakeLink(string option, string link)
 		{
 			using (var mklink = Process.Start(new ProcessStartInfo("cmd.exe",
 				$"/c mklink {option} \"{link}\" \"{_path}\"") { UseShellExecute = false, CreateNoWindow = true }))
 				mklink.WaitForExit();
+		}
+
+		private static void AddGuestReadRule(string path)
+		{
+			var info = new FileInfo(path);
+			var security = info.GetAccessControl();
+			security.AddAccessRule(new FileSystemAccessRule(
+				new SecurityIdentifier(WellKnownSidType.BuiltinGuestsSid, null),
+				FileSystemRights.Read, AccessControlType.Allow));
+			info.SetAccessControl(security);
+		}
+
+		private static string GetAccessRules(string path)
+		{
+			return new FileInfo(path).GetAccessControl()
+				.GetSecurityDescriptorSddlForm(AccessControlSections.Access);
 		}
 
 		private void AssertOnlyTargetRemains(string expectedContents)
@@ -116,6 +154,139 @@ namespace SIL.Tests.IO
 				throw new InvalidOperationException("interrupted");
 			}), Throws.InvalidOperationException);
 
+			AssertOnlyTargetRemains("old contents");
+		}
+
+		[Test]
+		public void Write_FileMissing_AppearsOnlyWhenComplete()
+		{
+			File.Delete(_path);
+			bool existedDuringWrite = true;
+
+			AtomicFileReplacement.Write(_path, stream =>
+			{
+				stream.WriteByte((byte) 'n');
+				stream.Flush();
+				existedDuringWrite = File.Exists(_path);
+			});
+
+			Assert.That(existedDuringWrite, Is.False);
+			AssertOnlyTargetRemains("n");
+		}
+
+		[Test]
+		public void Write_FileMissingAndFailsPartWay_LeavesNothing()
+		{
+			File.Delete(_path);
+
+			Assert.That(() => AtomicFileReplacement.Write(_path, stream =>
+			{
+				stream.WriteByte((byte) 'n');
+				throw new InvalidOperationException("interrupted");
+			}), Throws.InvalidOperationException);
+
+			Assert.That(Directory.GetFiles(_folder.Path), Is.Empty);
+		}
+
+		[Test]
+		public void Write_FileCreatedMeanwhileByAnotherProgram_ReplacesIt()
+		{
+			File.Delete(_path);
+
+			AtomicFileReplacement.Write(_path, stream =>
+			{
+				stream.WriteByte((byte) 'n');
+				File.WriteAllText(_path, "other");
+			});
+
+			AssertOnlyTargetRemains("n");
+		}
+
+		/// <summary>
+		/// A virus scanner can open the temporary file as soon as it is closed.
+		/// </summary>
+		[Test]
+		[Platform(Exclude = Unix, Reason = "an open file can be renamed on Unix")]
+		public void Write_FileMissingAndTemporaryFileBrieflyInUse_WaitsForIt()
+		{
+			File.Delete(_path);
+			Task scan = null;
+			bool scanned = false;
+
+			AtomicFileReplacement.Write(_path, stream =>
+			{
+				stream.WriteByte((byte) 'n');
+				string tempPath = Directory.GetFiles(_folder.Path).Single();
+				scan = Task.Run(() =>
+				{
+					var timer = Stopwatch.StartNew();
+					while (timer.Elapsed < TimeSpan.FromSeconds(5))
+					{
+						try
+						{
+							using (new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+							{
+								scanned = true;
+								Thread.Sleep(500);
+								return;
+							}
+						}
+						catch (FileNotFoundException)
+						{
+							return;
+						}
+						catch (IOException)
+						{
+							Thread.Yield();
+						}
+					}
+				});
+			});
+			scan.Wait();
+
+			Assume.That(scanned, "the file was renamed before the test could open it");
+			AssertOnlyTargetRemains("n");
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "only Windows has device names")]
+		public void Write_DeviceName_DoesWhatItDidBefore()
+		{
+			Exception expected = null;
+			try
+			{
+				using (var stream = RobustFile.Create("NUL"))
+					stream.WriteByte(1);
+			}
+			catch (Exception e)
+			{
+				expected = e;
+			}
+
+			Assert.That(() => RobustFile.WriteAllText("NUL", "new"),
+				expected == null ? (NUnit.Framework.Constraints.IResolveConstraint) Throws.Nothing
+					: Throws.TypeOf(expected.GetType()));
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "only Windows has alternate streams")]
+		public void Write_AlternateStream_WritesToItAlone()
+		{
+			string streamPath = _path + ":extra";
+			try
+			{
+				File.WriteAllText(streamPath, "old");
+			}
+			catch (Exception e) when (e is NotSupportedException || e is ArgumentException)
+			{
+				Assert.Ignore("this version of .NET does not support alternate streams");
+			}
+
+			RobustFile.WriteAllText(streamPath, "new");
+			RobustFile.WriteAllText(_path + ":another", "new");
+
+			Assert.That(File.ReadAllText(streamPath), Is.EqualTo("new"));
+			Assert.That(File.ReadAllText(_path + ":another"), Is.EqualTo("new"));
 			AssertOnlyTargetRemains("old contents");
 		}
 
@@ -264,19 +435,12 @@ namespace SIL.Tests.IO
 		[Platform(Exclude = Unix, Reason = "access rules exist only on Windows")]
 		public void Write_FileHasOwnAccessRules_KeepsThem()
 		{
-			var info = new FileInfo(_path);
-			var security = info.GetAccessControl();
-			security.AddAccessRule(new FileSystemAccessRule(
-				new SecurityIdentifier(WellKnownSidType.BuiltinGuestsSid, null),
-				FileSystemRights.Read, AccessControlType.Allow));
-			info.SetAccessControl(security);
-			string Rules() => new FileInfo(_path).GetAccessControl()
-				.GetSecurityDescriptorSddlForm(AccessControlSections.Access);
-			string before = Rules();
+			AddGuestReadRule(_path);
+			string before = GetAccessRules(_path);
 
 			RobustFile.WriteAllText(_path, "new");
 
-			Assert.That(Rules(), Is.EqualTo(before));
+			Assert.That(GetAccessRules(_path), Is.EqualTo(before));
 			AssertOnlyTargetRemains("new");
 		}
 
@@ -291,13 +455,7 @@ namespace SIL.Tests.IO
 		public void Write_FolderRefusesWhatReplacingNeeds_StillWritesAndLeavesNothingElse(
 			FileSystemRights refused, InheritanceFlags inheritance)
 		{
-			var folder = new DirectoryInfo(_folder.Path);
-			var security = folder.GetAccessControl();
-			var rule = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User, refused, inheritance,
-				PropagationFlags.None, AccessControlType.Deny);
-			security.AddAccessRule(rule);
-			folder.SetAccessControl(security);
-			try
+			using (new DeniedAccess(_folder.Path, refused, inheritance))
 			{
 				// This looks at the rules and does not try the operation, which an administrator may be
 				// allowed anyway.
@@ -305,7 +463,7 @@ namespace SIL.Tests.IO
 					rules.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
 						.Any(r => r.AccessControlType == AccessControlType.Deny && (r.FileSystemRights & refused) != 0);
 				Assert.That(IsRefusedBy(refused == FileSystemRights.CreateFiles
-						? (FileSystemSecurity) folder.GetAccessControl()
+						? (FileSystemSecurity) new DirectoryInfo(_folder.Path).GetAccessControl()
 						: new FileInfo(_path).GetAccessControl()),
 					"the test needs a rule that refuses this");
 
@@ -313,10 +471,20 @@ namespace SIL.Tests.IO
 
 				AssertOnlyTargetRemains("new");
 			}
-			finally
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "access rules exist only on Windows")]
+		public void Write_FileMissingInFolderThatRefusesDeletion_StillWrites()
+		{
+			File.Delete(_path);
+			using (new DeniedAccess(_folder.Path,
+				FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles,
+				InheritanceFlags.ObjectInherit))
 			{
-				security.RemoveAccessRule(rule);
-				folder.SetAccessControl(security);
+				RobustFile.WriteAllText(_path, "new");
+
+				Assert.That(File.ReadAllText(_path), Is.EqualTo("new"));
 			}
 		}
 
@@ -437,13 +605,7 @@ namespace SIL.Tests.IO
 		public void Write_SymbolicLink_WritesToItsTarget()
 		{
 			string link = Path.Combine(_folder.Path, "link.txt");
-			if (Platform.IsWindows)
-			{
-				MakeLink("", link);
-				Assume.That(File.Exists(link), "this user may not create symbolic links");
-			}
-			else
-				Assert.That(Syscall.symlink(_path, link), Is.EqualTo(0));
+			MakeSymbolicLink(link);
 
 			RobustFile.WriteAllText(link, "new");
 
@@ -454,18 +616,257 @@ namespace SIL.Tests.IO
 		}
 
 		[Test]
+		public void Write_SymbolicLinkToMissingFile_CreatesItsTarget()
+		{
+			File.Delete(_path);
+			string link = Path.Combine(_folder.Path, "link.txt");
+			MakeSymbolicLink(link);
+
+			RobustFile.WriteAllText(link, "new");
+
+			File.Delete(link);
+			AssertOnlyTargetRemains("new");
+		}
+
+		[Test]
 		public void Write_FileWithTwoNames_WritesToBoth()
 		{
 			string other = Path.Combine(_folder.Path, "other.txt");
-			if (Platform.IsWindows)
-				MakeLink("/H", other);
-			else
-				Assert.That(Syscall.link(_path, other), Is.EqualTo(0));
-			Assert.That(File.Exists(other), Is.True);
+			MakeHardLink(other);
 
 			RobustFile.WriteAllText(_path, "new");
 
 			Assert.That(File.ReadAllText(other), Is.EqualTo("new"));
+		}
+
+		private string MakeReplacement()
+		{
+			string source = Path.Combine(_folder.Path, "source.txt");
+			File.WriteAllText(source, "new");
+			return source;
+		}
+
+		[TestCase(false)]
+		[TestCase(true)]
+		public void Replace_FileExists_ReplacesItAndKeepsBackupIfAsked(bool wantBackup)
+		{
+			string source = MakeReplacement();
+			string backup = wantBackup ? Path.Combine(_folder.Path, "target.bak") : null;
+			if (wantBackup)
+				File.WriteAllText(backup, "a longer and much older backup");
+
+			RobustFile.Replace(source, _path, backup);
+
+			Assert.That(File.ReadAllText(_path), Is.EqualTo("new"));
+			Assert.That(File.Exists(source), Is.False);
+			if (wantBackup)
+				Assert.That(File.ReadAllText(backup), Is.EqualTo("old contents"));
+			Assert.That(Directory.GetFiles(_folder.Path), Has.Length.EqualTo(wantBackup ? 2 : 1));
+		}
+
+		/// <summary>
+		/// File.Replace renames the destination away first, and a process killed then leaves no file.
+		/// </summary>
+		[TestCase(false)]
+		[TestCase(true)]
+		[Platform(Exclude = Unix, Reason = "File.Replace does this only on Windows")]
+		public void Replace_FileExists_NeverRenamesItAway(bool wantBackup)
+		{
+			string source = MakeReplacement();
+			using (var renames = new FileSystemWatcher(_folder.Path))
+			using (var replaced = new ManualResetEventSlim())
+			{
+				bool renamedAway = false;
+				renames.Renamed += (sender, args) =>
+				{
+					if (args.OldName == "target.txt")
+						renamedAway = true;
+					if (args.Name == "target.txt")
+						replaced.Set();
+				};
+				renames.EnableRaisingEvents = true;
+
+				RobustFile.Replace(source, _path, wantBackup ? _path + ".bak" : null);
+
+				Assert.That(replaced.Wait(5000), "no rename was seen");
+				Assert.That(renamedAway, Is.False);
+			}
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "access rules and creation time are Windows's")]
+		public void Replace_FileHasOwnAccessRules_FileAndBackupKeepThem()
+		{
+			AddGuestReadRule(_path);
+			string before = GetAccessRules(_path);
+			var created = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+			File.SetCreationTimeUtc(_path, created);
+			string backup = _path + ".bak";
+
+			RobustFile.Replace(MakeReplacement(), _path, backup);
+
+			Assert.That(GetAccessRules(_path), Is.EqualTo(before));
+			Assert.That(GetAccessRules(backup), Is.EqualTo(before));
+			Assert.That(File.GetCreationTimeUtc(_path), Is.EqualTo(created));
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "an open file can be replaced on Unix")]
+		public void Replace_FileBrieflyInUse_RetriesUntilItIsFree()
+		{
+			string source = MakeReplacement();
+			var other = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
+			var closing = Task.Delay(700).ContinueWith(_ => other.Dispose());
+
+			RobustFile.Replace(source, _path, null);
+
+			closing.Wait();
+			AssertOnlyTargetRemains("new");
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "an open file can be replaced on Unix")]
+		public void Replace_FileStaysInUse_FailsAfterOneRoundOfRetriesAndKeepsBothFiles()
+		{
+			string source = MakeReplacement();
+			var timer = new Stopwatch();
+			using (new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read))
+			{
+				timer.Start();
+				Assert.That(() => RobustFile.Replace(source, _path, null), Throws.InstanceOf<IOException>());
+				timer.Stop();
+			}
+
+			// One round is 9 waits of 200 ms.
+			Assert.That(timer.Elapsed, Is.InRange(TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(3.5)));
+			Assert.That(File.ReadAllText(source), Is.EqualTo("new"));
+			Assert.That(File.ReadAllText(_path), Is.EqualTo("old contents"));
+		}
+
+		/// <summary>
+		/// File.Replace can do this and a rename cannot, so it has to go on working.
+		/// </summary>
+		[Test]
+		[Platform(Exclude = Unix, Reason = "an open file can be replaced on Unix")]
+		public void Replace_FileOpenForSharedDeletion_ReplacesItAtOnce()
+		{
+			string source = MakeReplacement();
+			using (new FileStream(_path, FileMode.Open, FileAccess.Read,
+				FileShare.ReadWrite | FileShare.Delete))
+			{
+				RobustFile.Replace(source, _path, null);
+				Assert.That(File.ReadAllText(_path), Is.EqualTo("new"));
+			}
+		}
+
+		[Test]
+		public void Replace_FileOrReplacementMissing_ThrowsFileNotFound()
+		{
+			string source = MakeReplacement();
+			string missing = Path.Combine(_folder.Path, "missing.txt");
+
+			Assert.Throws<FileNotFoundException>(() => RobustFile.Replace(source, missing, null));
+			Assert.Throws<FileNotFoundException>(() => RobustFile.Replace(missing, _path, null));
+
+			Assert.That(File.ReadAllText(source), Is.EqualTo("new"));
+			Assert.That(File.ReadAllText(_path), Is.EqualTo("old contents"));
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "File.Replace refuses this only on Windows")]
+		public void Replace_OneFileGivenTwice_ThrowsAndKeepsBothFiles()
+		{
+			string source = MakeReplacement();
+
+			Assert.That(() => RobustFile.Replace(source, _path, source), Throws.InstanceOf<IOException>());
+			Assert.That(() => RobustFile.Replace(source, _path, _path), Throws.InstanceOf<IOException>());
+			Assert.That(() => RobustFile.Replace(source, source, null), Throws.InstanceOf<IOException>());
+
+			Assert.That(File.ReadAllText(source), Is.EqualTo("new"));
+			Assert.That(File.ReadAllText(_path), Is.EqualTo("old contents"));
+		}
+
+		/// <summary>
+		/// Some network drives refuse to replace a file that they let this user write to (BL-4436).
+		/// </summary>
+		[Test]
+		[Platform(Exclude = Unix, Reason = "access rules exist only on Windows")]
+		public void Replace_FileMayBeWrittenButNotReplaced_CopiesOverItAndKeepsBackup()
+		{
+			string source = MakeReplacement();
+			string backup = _path + ".bak";
+			using (new DeniedAccess(_folder.Path, FileSystemRights.DeleteSubdirectoriesAndFiles))
+			using (new DeniedAccess(_path, FileSystemRights.Delete))
+			{
+				RobustFile.Replace(source, _path, backup);
+
+				Assert.That(File.ReadAllText(_path), Is.EqualTo("new"));
+				Assert.That(File.ReadAllText(backup), Is.EqualTo("old contents"));
+				Assert.That(File.Exists(source), Is.False);
+			}
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "an open file can be replaced on Unix")]
+		public void Replace_FileStaysInUse_KeepsThePreviousBackup()
+		{
+			string source = MakeReplacement();
+			string backup = _path + ".bak";
+			File.WriteAllText(backup, "previous backup");
+
+			using (new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read))
+				Assert.That(() => RobustFile.Replace(source, _path, backup), Throws.InstanceOf<IOException>());
+
+			Assert.That(File.ReadAllText(backup), Is.EqualTo("previous backup"));
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "only Windows has alternate streams")]
+		public void Replace_FileHasAlternateStream_KeepsIt()
+		{
+			string source = MakeReplacement();
+			// .NET Framework cannot name a stream, but the command prompt can.
+			string Run(string command)
+			{
+				using (var process = Process.Start(new ProcessStartInfo("cmd.exe", "/c " + command)
+					{ UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }))
+				{
+					string output = process.StandardOutput.ReadToEnd();
+					process.WaitForExit();
+					return output.Trim();
+				}
+			}
+			Run($"echo extra>\"{_path}:stream\"");
+			Assume.That(Run($"more < \"{_path}:stream\""), Is.EqualTo("extra"),
+				"this file system has no alternate streams");
+
+			RobustFile.Replace(source, _path, null);
+
+			Assert.That(Run($"more < \"{_path}:stream\""), Is.EqualTo("extra"));
+			AssertOnlyTargetRemains("new");
+		}
+
+		/// <summary>
+		/// The way that this class replaces a read-only file needs to be able to delete the backup.
+		/// </summary>
+		[Test]
+		[Platform(Exclude = Unix, Reason = "a read-only file can be replaced on Unix")]
+		public void TempFileForSafeWriting_FileIsReadOnly_StillReplacesIt()
+		{
+			File.SetAttributes(_path, FileAttributes.ReadOnly);
+			var writer = new TempFileForSafeWriting(_path);
+			File.WriteAllText(writer.TempFilePath, "new");
+			try
+			{
+				writer.WriteWasSuccessful();
+
+				Assert.That(File.ReadAllText(_path), Is.EqualTo("new"));
+			}
+			finally
+			{
+				foreach (string file in Directory.GetFiles(_folder.Path))
+					File.SetAttributes(file, FileAttributes.Normal);
+			}
 		}
 	}
 }

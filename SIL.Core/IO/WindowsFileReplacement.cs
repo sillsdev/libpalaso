@@ -51,6 +51,28 @@ namespace SIL.IO
 		[return: MarshalAs(UnmanagedType.Bool)]
 		private static extern bool SetFileSecurity(string path, int information, byte[] descriptor);
 
+		[DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindFirstStreamW")]
+		private static extern IntPtr FindFirstStream(string path, int level, byte[] stream, int flags);
+
+		[DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindNextStreamW")]
+		[return: MarshalAs(UnmanagedType.Bool)]
+		private static extern bool FindNextStream(IntPtr search, byte[] stream);
+
+		[DllImport("kernel32.dll")]
+		[return: MarshalAs(UnmanagedType.Bool)]
+		private static extern bool FindClose(IntPtr search);
+
+		/// <summary>
+		/// Gets whether a path names a file, and not a device (such as NUL) or an alternate stream of
+		/// a file ("name:stream"), beside which no temporary file can be made.
+		/// </summary>
+		internal static bool IsOrdinaryFileName(string path)
+		{
+			path = Path.GetFullPath(path);
+			return !path.StartsWith(@"\\.\", StringComparison.Ordinal)
+				&& path.LastIndexOf(':') < path.LastIndexOf('\\');
+		}
+
 		/// <summary>
 		/// Gets whether this user may write to a file and delete it, which replacing it needs, and it
 		/// has no other name (a hard link), which would go on naming the old file.
@@ -70,6 +92,35 @@ namespace SIL.IO
 					return false;
 				throw error;
 			}
+		}
+
+		/// <summary>
+		/// Gets whether a file has alternate streams beside its contents.
+		/// </summary>
+		internal static bool HasAlternateStreams(string path)
+		{
+			var stream = new byte[600]; // WIN32_FIND_STREAM_DATA, whose fields are not needed
+			IntPtr search = FindFirstStream(AllowLongPath(path), 0, stream, 0);
+			if (search == new IntPtr(-1))
+				return false; // the file system has none
+			try
+			{
+				return FindNextStream(search, stream); // the first is the contents
+			}
+			finally
+			{
+				FindClose(search);
+			}
+		}
+
+		/// <summary>
+		/// Gives a file the access rules of another.
+		/// </summary>
+		internal static void CopyAccessRules(string sourcePath, string destinationPath)
+		{
+			byte[] rules = GetAccessRules(sourcePath);
+			if (rules != null) // it is where the file system has none
+				SetAccessRules(destinationPath, rules);
 		}
 
 		/// <summary>
@@ -142,11 +193,17 @@ namespace SIL.IO
 		private static byte[] GetAccessRules(string path)
 		{
 			path = AllowLongPath(path);
-			GetFileSecurity(path, DaclSecurityInformation, null, 0, out int length);
-			var rules = new byte[length];
-			return length > 0 && GetFileSecurity(path, DaclSecurityInformation, rules, length, out _)
-				? rules
-				: null;
+			var rules = new byte[1024]; // usually enough, which saves asking for the length first
+			bool done = GetFileSecurity(path, DaclSecurityInformation, rules, rules.Length, out int length);
+			if (!done && length > rules.Length)
+			{
+				rules = new byte[length];
+				done = GetFileSecurity(path, DaclSecurityInformation, rules, length, out length);
+			}
+			if (!done)
+				return null;
+			Array.Resize(ref rules, length);
+			return rules;
 		}
 
 		/// <summary>

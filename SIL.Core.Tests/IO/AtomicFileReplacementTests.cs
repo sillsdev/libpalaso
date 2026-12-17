@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO;
 using System.Security.AccessControl;
-using System.Security.Principal;
 using NUnit.Framework;
 using SIL.IO;
 using SIL.TestUtilities;
@@ -148,31 +147,13 @@ namespace SIL.Tests.IO
 				string tempPath = AtomicFileReplacement.GetTempPath(targetPath, "tmp");
 				File.WriteAllText(tempPath, "new contents");
 
-				var user = WindowsIdentity.GetCurrent().User;
-				var folderInfo = new DirectoryInfo(folder.Path);
-				var folderSecurity = folderInfo.GetAccessControl();
-				var folderRule = new FileSystemAccessRule(user,
-					FileSystemRights.DeleteSubdirectoriesAndFiles, AccessControlType.Deny);
-				folderSecurity.AddAccessRule(folderRule);
-				folderInfo.SetAccessControl(folderSecurity);
-				var file = new FileInfo(targetPath);
-				var fileSecurity = file.GetAccessControl();
-				var fileRule = new FileSystemAccessRule(user, FileSystemRights.Delete, AccessControlType.Deny);
-				fileSecurity.AddAccessRule(fileRule);
-				file.SetAccessControl(fileSecurity);
-				try
+				using (new DeniedAccess(folder.Path, FileSystemRights.DeleteSubdirectoriesAndFiles))
+				using (new DeniedAccess(targetPath, FileSystemRights.Delete))
 				{
 					AtomicFileReplacement.SwapIntoPlace(tempPath, targetPath);
 
 					Assert.That(File.ReadAllText(targetPath), Is.EqualTo("new contents"));
 					Assert.That(Directory.GetFiles(folder.Path), Is.EqualTo(new[] { targetPath }));
-				}
-				finally
-				{
-					fileSecurity.RemoveAccessRule(fileRule);
-					file.SetAccessControl(fileSecurity);
-					folderSecurity.RemoveAccessRule(folderRule);
-					folderInfo.SetAccessControl(folderSecurity);
 				}
 			}
 		}
