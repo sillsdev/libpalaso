@@ -20,8 +20,8 @@ using SIL.TestUtilities;
 namespace SIL.Tests.IO
 {
 	/// <summary>
-	/// Tests what the RobustFile.WriteAll methods and RobustFile.Replace do to a file that already
-	/// exists or does not exist yet, and to the folder that it is in.
+	/// Tests what the RobustFile.WriteAll methods, RobustFile.Replace and RobustFile.Move do to a file
+	/// that already exists or does not exist yet, and to the folder that it is in.
 	/// </summary>
 	[TestFixture]
 	public class RobustFileWriteTests
@@ -47,8 +47,13 @@ namespace SIL.Tests.IO
 			_folder.Dispose();
 		}
 
-		private static string ToNetworkPath(string path) =>
-			$@"\\localhost\{path[0]}${path.Substring(2)}";
+		private static string ToNetworkPath(string path)
+		{
+			string networkPath = $@"\\localhost\{path[0]}${path.Substring(2)}";
+			Assume.That(File.Exists(networkPath) || Directory.Exists(networkPath),
+				"this user may not use the administrative shares");
+			return networkPath;
+		}
 
 		private static IEnumerable<TestCaseData> WriteMethods()
 		{
@@ -119,6 +124,12 @@ namespace SIL.Tests.IO
 		{
 			Assert.That(File.ReadAllText(_path), Is.EqualTo(expectedContents));
 			Assert.That(Directory.GetFiles(_folder.Path), Is.EqualTo(new[] { _path }));
+		}
+
+		private void AssertBothFilesUnchanged(string replacement)
+		{
+			Assert.That(File.ReadAllText(_path), Is.EqualTo("old contents"));
+			Assert.That(File.ReadAllText(replacement), Is.EqualTo("new"));
 		}
 
 		[TestCaseSource(nameof(WriteMethods))]
@@ -280,7 +291,6 @@ namespace SIL.Tests.IO
 			if (inNetworkFolder)
 			{
 				string folder = ToNetworkPath(Path.GetDirectoryName(_path));
-				Assume.That(Directory.Exists(folder), "this user may not use the administrative shares");
 				path = Path.Combine(folder, path);
 			}
 			Exception expected = null;
@@ -930,8 +940,7 @@ namespace SIL.Tests.IO
 
 			Assert.That(() => RobustFile.Replace(source, _path, backup), Throws.TypeOf(expected.GetType()));
 
-			Assert.That(File.ReadAllText(source), Is.EqualTo("new"));
-			Assert.That(File.ReadAllText(_path), Is.EqualTo("old contents"));
+			AssertBothFilesUnchanged(source);
 		}
 
 		/// <summary>
@@ -972,8 +981,7 @@ namespace SIL.Tests.IO
 			catch (IOException)
 			{
 				// File.Replace may refuse this, and then nothing may change.
-				Assert.That(File.ReadAllText(source), Is.EqualTo("new"));
-				Assert.That(File.ReadAllText(_path), Is.EqualTo("old contents"));
+				AssertBothFilesUnchanged(source);
 				return;
 			}
 
@@ -1068,7 +1076,6 @@ namespace SIL.Tests.IO
 		public void WriteAndReplace_FileOnNetworkDrive_KeepsAccessRules()
 		{
 			string target = ToNetworkPath(_path);
-			Assume.That(File.Exists(target), "this user may not use the administrative shares");
 			AddGuestReadRule(_path);
 			string before = GetAccessRules(_path);
 
@@ -1114,8 +1121,7 @@ namespace SIL.Tests.IO
 
 			// One round is 9 waits of 200 ms.
 			Assert.That(timer.Elapsed, Is.InRange(TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(3.5)));
-			Assert.That(File.ReadAllText(source), Is.EqualTo("new"));
-			Assert.That(File.ReadAllText(_path), Is.EqualTo("old contents"));
+			AssertBothFilesUnchanged(source);
 		}
 
 		/// <summary>
@@ -1143,8 +1149,7 @@ namespace SIL.Tests.IO
 			Assert.Throws<FileNotFoundException>(() => RobustFile.Replace(source, missing, null));
 			Assert.Throws<FileNotFoundException>(() => RobustFile.Replace(missing, _path, null));
 
-			Assert.That(File.ReadAllText(source), Is.EqualTo("new"));
-			Assert.That(File.ReadAllText(_path), Is.EqualTo("old contents"));
+			AssertBothFilesUnchanged(source);
 		}
 
 		[Test]
@@ -1157,8 +1162,7 @@ namespace SIL.Tests.IO
 			Assert.That(() => RobustFile.Replace(source, _path, _path), Throws.InstanceOf<IOException>());
 			Assert.That(() => RobustFile.Replace(source, source, null), Throws.InstanceOf<IOException>());
 
-			Assert.That(File.ReadAllText(source), Is.EqualTo("new"));
-			Assert.That(File.ReadAllText(_path), Is.EqualTo("old contents"));
+			AssertBothFilesUnchanged(source);
 		}
 
 		/// <summary>
@@ -1249,6 +1253,263 @@ namespace SIL.Tests.IO
 				foreach (string file in Directory.GetFiles(_folder.Path))
 					File.SetAttributes(file, FileAttributes.Normal);
 			}
+		}
+
+		[Test]
+		public void MoveOver_FileExists_ReplacesItAndKeepsOwnAttributes()
+		{
+			string source = MakeReplacement();
+			if (Platform.IsWindows)
+				File.SetAttributes(source, FileAttributes.Hidden);
+			File.SetLastWriteTimeUtc(source, new DateTime(2001, 2, 3, 0, 0, 0, DateTimeKind.Utc));
+
+			RobustFile.Move(source, _path, overWrite: true);
+
+			AssertOnlyTargetRemains("new");
+			Assert.That(File.GetLastWriteTimeUtc(_path).Year, Is.EqualTo(2001));
+			if (Platform.IsWindows)
+				Assert.That(File.GetAttributes(_path) & FileAttributes.Hidden, Is.EqualTo(FileAttributes.Hidden));
+		}
+
+		[Test]
+		public void MoveOver_NoFileThere_MovesIt()
+		{
+			string source = MakeReplacement();
+			File.Delete(_path);
+
+			RobustFile.Move(source, _path, overWrite: true);
+
+			AssertOnlyTargetRemains("new");
+		}
+
+		[Test]
+		public void Move_FileExistsAndNoOverwrite_ThrowsAndKeepsBoth()
+		{
+			string source = MakeReplacement();
+
+			Assert.That(() => RobustFile.Move(source, _path, overWrite: false), Throws.InstanceOf<IOException>());
+
+			AssertBothFilesUnchanged(source);
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "this is about the Windows code")]
+		public void MoveOver_FileExists_NeverDeletesIt()
+		{
+			string source = MakeReplacement();
+			using (var stop = new CancellationTokenSource())
+			{
+				var started = new ManualResetEventSlim();
+				Task<bool> sawNothing = Task.Run(() =>
+				{
+					bool missing = false;
+					while (!stop.IsCancellationRequested)
+					{
+						missing |= !File.Exists(_path);
+						started.Set();
+					}
+					return missing;
+				});
+				started.Wait();
+
+				try
+				{
+					for (int i = 0; i < 200; i++)
+					{
+						File.WriteAllText(source, "new");
+						RobustFile.Move(source, _path, overWrite: true);
+					}
+				}
+				finally
+				{
+					stop.Cancel();
+				}
+				Assert.That(sawNothing.Result, Is.False);
+			}
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "access rules and creation time are Windows's")]
+		public void MoveOver_FileHasOwnAccessRules_MovedFileKeepsItsOwnAndTakesCreationTime()
+		{
+			string source = MakeReplacement();
+			AddGuestReadRule(source);
+			string sourceRules = GetAccessRules(source);
+			var created = new DateTime(2001, 2, 3, 4, 5, 6, DateTimeKind.Utc);
+			File.SetCreationTimeUtc(_path, created);
+			Assume.That(GetAccessRules(_path), Is.Not.EqualTo(sourceRules));
+
+			RobustFile.Move(source, _path, overWrite: true);
+
+			Assert.That(GetAccessRules(_path), Is.EqualTo(sourceRules));
+			Assert.That(File.GetCreationTimeUtc(_path), Is.EqualTo(created));
+		}
+
+		[Test]
+		public void MoveOver_SourceMissing_ThrowsAndKeepsTheOther()
+		{
+			Assert.That(() => RobustFile.Move(_path + ".missing", _path, overWrite: true),
+				Throws.TypeOf<FileNotFoundException>());
+
+			AssertOnlyTargetRemains("old contents");
+		}
+
+		[TestCase("")]
+		[TestCase(".")]
+		public void MoveOver_OneFileGivenTwice_KeepsIt(string folder)
+		{
+			RobustFile.Move(_path, Path.Combine(_folder.Path, folder, "target.txt"), overWrite: true);
+
+			AssertOnlyTargetRemains("old contents");
+		}
+
+		[Test]
+		public void MoveOver_FilesAreHardLinksOfOne_LeavesTheNewName()
+		{
+			string source = _path + ".new";
+			MakeHardLink(source);
+
+			RobustFile.Move(source, _path, overWrite: true);
+
+			AssertOnlyTargetRemains("old contents");
+		}
+
+		[Test]
+		public void MoveOver_FileHasAnotherName_LeavesThatAlone()
+		{
+			string source = MakeReplacement();
+			string otherName = _path + ".link";
+			MakeHardLink(otherName);
+
+			RobustFile.Move(source, _path, overWrite: true);
+
+			Assert.That(File.ReadAllText(_path), Is.EqualTo("new"));
+			Assert.That(File.ReadAllText(otherName), Is.EqualTo("old contents"));
+		}
+
+		[Test]
+		public void MoveOver_FileIsSymbolicLink_ReplacesTheLink()
+		{
+			string source = MakeReplacement();
+			string link = Path.Combine(_folder.Path, "link.txt");
+			MakeSymbolicLink(link);
+
+			RobustFile.Move(source, link, overWrite: true);
+
+			Assert.That(File.ReadAllText(link), Is.EqualTo("new"));
+			Assert.That(File.ReadAllText(_path), Is.EqualTo("old contents"));
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "creation time is not kept on Unix")]
+		public void MoveOver_SourceIsSymbolicLink_LeavesItsTargetAlone()
+		{
+			string replaced = MakeReplacement();
+			string link = Path.Combine(_folder.Path, "link.txt");
+			MakeSymbolicLink(link);
+			File.SetCreationTimeUtc(replaced, new DateTime(2001, 2, 3, 0, 0, 0, DateTimeKind.Utc));
+			DateTime created = File.GetCreationTimeUtc(_path);
+
+			RobustFile.Move(link, replaced, overWrite: true);
+
+			Assert.That(File.ReadAllText(replaced), Is.EqualTo("old contents"));
+			Assert.That(File.GetCreationTimeUtc(_path), Is.EqualTo(created));
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "only Windows takes a network path for another drive")]
+		public void MoveOver_FileIsOnAnotherDrive_ReplacesIt()
+		{
+			string source = MakeReplacement();
+
+			RobustFile.Move(source, ToNetworkPath(_path), overWrite: true);
+
+			AssertOnlyTargetRemains("new");
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "an open file can be replaced on Unix")]
+		public void MoveOver_FileBrieflyInUse_RetriesUntilItIsFree()
+		{
+			string source = MakeReplacement();
+			var reader = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
+			Task closing = Task.Delay(500).ContinueWith(_ => reader.Dispose());
+
+			RobustFile.Move(source, _path, overWrite: true);
+
+			closing.Wait();
+			AssertOnlyTargetRemains("new");
+		}
+
+		[TestCase(true)]
+		[TestCase(false)]
+		[Platform(Exclude = Unix, Reason = "an open file can be moved on Unix")]
+		public void MoveOver_AFileStaysInUse_FailsAfterOneRoundOfRetriesAndKeepsBoth(bool sourceInUse)
+		{
+			string source = MakeReplacement();
+			var time = Stopwatch.StartNew();
+			using (new FileStream(sourceInUse ? source : _path, FileMode.Open, FileAccess.Read, FileShare.Read))
+				Assert.That(() => RobustFile.Move(source, _path, overWrite: true), Throws.InstanceOf<IOException>());
+
+			Assert.That(time.ElapsedMilliseconds, Is.InRange(1500, 3600));
+			AssertBothFilesUnchanged(source);
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "an open file can be replaced on Unix")]
+		public void MoveOver_FileOpenForSharedDeletion_ReplacesItAtOnce()
+		{
+			string source = MakeReplacement();
+			using (new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+			{
+				var time = Stopwatch.StartNew();
+				RobustFile.Move(source, _path, overWrite: true);
+				Assert.That(time.ElapsedMilliseconds, Is.LessThan(1000));
+			}
+
+			AssertOnlyTargetRemains("new");
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "an open file can be replaced on Unix")]
+		public void MoveOver_NetworkFileBrieflyOpenForSharedDeletion_WaitsUntilItIsGone()
+		{
+			string source = ToNetworkPath(MakeReplacement());
+			string target = ToNetworkPath(_path);
+			// Deleting it succeeds, but the name stays taken until it is closed.
+			var reader = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+			Task closing = Task.Delay(500).ContinueWith(_ => reader.Dispose());
+
+			RobustFile.Move(source, target, overWrite: true);
+
+			closing.Wait();
+			AssertOnlyTargetRemains("new");
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "a read-only file can be replaced on Unix")]
+		public void MoveOver_FileIsReadOnly_ThrowsAndKeepsBoth()
+		{
+			string source = MakeReplacement();
+			File.SetAttributes(_path, FileAttributes.ReadOnly);
+
+			Assert.That(() => RobustFile.Move(source, _path, overWrite: true),
+				Throws.TypeOf<UnauthorizedAccessException>());
+
+			AssertBothFilesUnchanged(source);
+		}
+
+		[Test]
+		[Platform(Exclude = Unix, Reason = "access rules exist only on Windows")]
+		public void MoveOver_SourceMayNotBeMoved_ThrowsAndKeepsBoth()
+		{
+			string source = MakeReplacement();
+			using (new DeniedAccess(source, FileSystemRights.Delete))
+			using (new DeniedAccess(_folder.Path, FileSystemRights.DeleteSubdirectoriesAndFiles))
+				Assert.That(() => RobustFile.Move(source, _path, overWrite: true),
+					Throws.TypeOf<UnauthorizedAccessException>());
+
+			AssertBothFilesUnchanged(source);
 		}
 	}
 }

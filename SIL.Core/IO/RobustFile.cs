@@ -26,7 +26,8 @@ namespace SIL.IO
 	///
 	/// WriteThrough does not help a process that stops after emptying a file and before writing it,
 	/// so the WriteAll methods build the new contents in another file beside it and swap them in, and
-	/// Replace leaves no moment without a file (BL-17519).
+	/// Replace, and Move when it overwrites, leave no moment without a file where the file system
+	/// allows that (BL-17519).
 	///
 	/// The reason some methods are included here but not implemented differently from
 	/// System.IO.File is that this class is intended as a full replacement for System.IO.File.
@@ -180,11 +181,16 @@ namespace SIL.IO
 
 		// TODO: Look at the myriad places where the above method is used that could be
 		// simplified by removing preceding code to check for and delete the destination file.
+		/// <summary>
+		/// Moves a file, over any existing one if <paramref name="overWrite"/> is true. Where the file
+		/// system can do that in a single step, there is a file at the destination at every moment.
+		/// </summary>
 		public static void Move(string sourceFileName, string destFileName, bool overWrite)
 		{
-			if (overWrite && Exists(destFileName))
-				Delete(destFileName);
-			Move(sourceFileName, destFileName);
+			if (overWrite)
+				AtomicFileReplacement.MoveOver(sourceFileName, destFileName);
+			else
+				Move(sourceFileName, destFileName);
 		}
 
 		public static FileStream OpenRead(string path)

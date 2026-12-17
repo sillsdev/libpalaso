@@ -230,7 +230,7 @@ namespace SIL.IO
 			if (replacementMode)
 				UnixFilePermissions.TrySetMode(targetPath, mode);
 			if (Platform.IsUnix)
-				UnixFileReplacement.FlushDirectory(Path.GetDirectoryName(Path.GetFullPath(targetPath)));
+				UnixFileReplacement.FlushDirectoryOf(targetPath);
 		}
 
 		/// <summary>
@@ -260,6 +260,65 @@ namespace SIL.IO
 				RobustFile.Copy(tempPath, targetPath, true);
 				DeleteIfPresent(tempPath);
 				return true;
+			}
+		}
+
+		/// <summary>
+		/// Moves a file, over any existing one, after which it has its own access rules and attributes.
+		/// Does so in a single step if the file system can.
+		/// </summary>
+		internal static void MoveOver(string sourcePath, string destinationPath)
+		{
+			// The second step needs retries of its own: on a network drive, the name of a deleted file
+			// stays taken until every program has closed it.
+			if (!RetryUtility.Retry(() => RenameOverOrDeleteExisting(sourcePath, destinationPath),
+				memo: $"Move over {destinationPath}"))
+				RobustFile.Move(sourcePath, destinationPath);
+		}
+
+		/// <summary>
+		/// Renames a file over an existing one. Where that is not possible, such as between drives,
+		/// deletes the existing one instead. Returns false if it did not rename the file, which
+		/// File.Move can then move or report as missing.
+		/// </summary>
+		/// <exception cref="IOException">One of the files is in use, for example.</exception>
+		private static bool RenameOverOrDeleteExisting(string sourcePath, string destinationPath)
+		{
+			if (!File.Exists(sourcePath) || !File.Exists(destinationPath)
+				|| Path.GetFullPath(sourcePath) == Path.GetFullPath(destinationPath))
+				return false;
+
+			try
+			{
+				// The new contents should be on the disk before the old ones are gone.
+				FlushToDisk(sourcePath);
+			}
+			catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+			{
+				// It is read-only or in use, and it may still be possible to move it.
+			}
+
+			try
+			{
+				if (Platform.IsWindows)
+					WindowsFileReplacement.MoveOver(sourcePath, destinationPath);
+				else
+				{
+					File.Replace(sourcePath, destinationPath, null);
+					if (UnixFileReplacement.IsAvailable)
+						UnixFileReplacement.FlushDirectoryOf(destinationPath);
+				}
+				return true;
+			}
+			catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+			{
+				// Do not delete the existing file if the other cannot take its place.
+				if (!File.Exists(sourcePath)) // another process can have deleted it
+					return false;
+				if (Platform.IsWindows && (e is UnauthorizedAccessException || WindowsFileReplacement.IsInUse(e)))
+					WindowsFileReplacement.CheckCanBeRenamed(sourcePath);
+				File.Delete(destinationPath);
+				return false;
 			}
 		}
 

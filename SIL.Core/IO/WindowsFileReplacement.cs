@@ -28,6 +28,7 @@ namespace SIL.IO
 		private const uint Delete = 0x00010000;
 		private const int OpenExisting = 3;
 		private const int ShareAll = 7;
+		private const int OpenLinkItself = 0x00200000;
 		private static readonly IntPtr s_invalidHandle = new IntPtr(-1);
 		// An extension or spaces after the name of a device make no difference.
 		private static readonly Regex s_deviceName = new Regex(
@@ -120,6 +121,20 @@ namespace SIL.IO
 				if (IsInUse(error))
 					throw error;
 				return false;
+			}
+		}
+
+		/// <summary>
+		/// Throws if this user may not rename a file now.
+		/// </summary>
+		/// <exception cref="IOException">The file is in use.</exception>
+		internal static void CheckCanBeRenamed(string path)
+		{
+			using (SafeFileHandle file = CreateFile(AllowLongPath(path), Delete, ShareAll, IntPtr.Zero,
+				OpenExisting, OpenLinkItself, IntPtr.Zero))
+			{
+				if (file.IsInvalid)
+					throw LastError(path);
 			}
 		}
 
@@ -306,9 +321,31 @@ namespace SIL.IO
 		}
 
 		/// <summary>
+		/// Renames a file over an existing one, taking on only its creation time, as Windows makes a
+		/// file do that gets the name of one just deleted.
+		/// </summary>
+		/// <exception cref="IOException">One of the files is in use.</exception>
+		internal static void MoveOver(string sourcePath, string destinationPath)
+		{
+			var replaced = new FileInfo(destinationPath);
+			bool existed = replaced.Exists; // another process can have deleted it
+			Rename(sourcePath, destinationPath);
+			try
+			{
+				// For a link, this could change its target.
+				if (existed && (File.GetAttributes(destinationPath) & FileAttributes.ReparsePoint) == 0)
+					File.SetCreationTimeUtc(destinationPath, replaced.CreationTimeUtc);
+			}
+			catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+			{
+				// The move is done, and that is what matters.
+			}
+		}
+
+		/// <summary>
 		/// Renames a file, over any existing one.
 		/// </summary>
-		/// <exception cref="IOException">The existing file is in use.</exception>
+		/// <exception cref="IOException">One of the files is in use.</exception>
 		internal static void Rename(string sourcePath, string destinationPath)
 		{
 			const int maxAttempts = 10;

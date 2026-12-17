@@ -2,6 +2,7 @@
 // This software is licensed under the MIT License (http://opensource.org/licenses/MIT)
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Mono.Unix.Native;
@@ -63,11 +64,12 @@ namespace SIL.IO
 		}
 
 		/// <summary>
-		/// Waits until the names of the files in a directory are on the disk, so that a power failure
+		/// Waits until the names of a file and of those beside it are on the disk, so that a power failure
 		/// cannot undo a rename. (On Windows, renaming can wait for that itself.)
 		/// </summary>
-		internal static void FlushDirectory(string path)
+		internal static void FlushDirectoryOf(string filePath)
 		{
+			string path = Path.GetDirectoryName(Path.GetFullPath(filePath));
 			int directory = Syscall.open(path, OpenFlags.O_RDONLY);
 			if (directory < 0 || Syscall.fsync(directory) != 0)
 				Trace.TraceInformation($"Could not flush \"{path}\": {Stdlib.GetLastError()}");
