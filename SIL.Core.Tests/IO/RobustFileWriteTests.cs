@@ -1364,6 +1364,66 @@ namespace SIL.Tests.IO
 		}
 
 		[Test]
+		[Platform(Exclude = Unix, Reason = "only Windows has drive letters")]
+		public void MoveOver_OneFileByDriveAndNetworkPath_KeepsIt()
+		{
+			RobustFile.Move(_path, ToNetworkPath(_path), overWrite: true);
+
+			AssertOnlyTargetRemains("old contents");
+		}
+
+		[TestCase(false)]
+		[TestCase(true)]
+		[Platform(Include = Unix, Reason = "Windows users may not create symbolic links")]
+		public void MoveOver_OneFileThroughLinkedFolder_KeepsIt(bool hasOtherName)
+		{
+			using (var links = new TemporaryFolder("linksToFolder"))
+			{
+				string linkedFolder = Path.Combine(links.Path, "folder");
+				Assert.That(Syscall.symlink(_folder.Path, linkedFolder), Is.EqualTo(0));
+				if (hasOtherName)
+					MakeHardLink(Path.Combine(links.Path, "other.txt"));
+
+				RobustFile.Move(_path, Path.Combine(linkedFolder, "target.txt"), overWrite: true);
+
+				AssertOnlyTargetRemains("old contents");
+			}
+		}
+
+		[Test]
+		[Platform(Include = Unix, Reason = "Windows users may not create symbolic links")]
+		public void MoveOver_ParentOfLinkedFolder_ReplacesTheFileThatDotNetMeans()
+		{
+			// For .NET, this is the target. For the system, it is the source itself.
+			string elsewhere = Path.Combine(_folder.Path, "elsewhere");
+			Directory.CreateDirectory(Path.Combine(elsewhere, "folder"));
+			string source = Path.Combine(elsewhere, "target.txt");
+			File.WriteAllText(source, "new");
+			Assert.That(Syscall.symlink(Path.Combine(elsewhere, "folder"), Path.Combine(_folder.Path, "link")),
+				Is.EqualTo(0));
+
+			RobustFile.Move(source, Path.Combine(_folder.Path, "link", "..", "target.txt"), overWrite: true);
+
+			AssertOnlyTargetRemains("new");
+			Assert.That(File.Exists(source), Is.False);
+		}
+
+		[Test]
+		[Timeout(20000)]
+		[Platform(Include = Unix, Reason = "Windows has no pipes with a path in a folder")]
+		public void MoveOver_SourceIsPipe_DoesNotWaitForAReader()
+		{
+			string pipe = _path + ".pipe";
+			Assert.That(Syscall.mkfifo(pipe, FilePermissions.S_IRUSR | FilePermissions.S_IWUSR), Is.EqualTo(0));
+
+			RobustFile.Move(pipe, _path, overWrite: true);
+
+			Assert.That(File.Exists(pipe), Is.False);
+			Assert.That(Syscall.stat(_path, out Stat status), Is.EqualTo(0));
+			Assert.That(status.st_mode & FilePermissions.S_IFMT, Is.EqualTo(FilePermissions.S_IFIFO));
+		}
+
+		[Test]
 		public void MoveOver_FilesAreHardLinksOfOne_LeavesTheNewName()
 		{
 			string source = _path + ".new";

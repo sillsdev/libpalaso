@@ -147,6 +147,16 @@ namespace SIL.IO
 		}
 
 		/// <summary>
+		/// Gets whether a rename failed because the two paths are not on one drive, as far as Windows
+		/// can tell.
+		/// </summary>
+		internal static bool IsOtherDrive(Exception error)
+		{
+			const int errorNotSameDevice = unchecked((int) 0x80070011);
+			return error.HResult == errorNotSameDevice;
+		}
+
+		/// <summary>
 		/// Gives a file a second name on the same drive. Returns false if the file system cannot.
 		/// </summary>
 		internal static bool TryAddName(string existingPath, string newPath)
@@ -164,6 +174,17 @@ namespace SIL.IO
 				&& TryGetInformation(path2, out FileInformation file2)
 				&& file1.VolumeSerialNumber == file2.VolumeSerialNumber
 				&& file1.FileIndex == file2.FileIndex;
+		}
+
+		/// <summary>
+		/// Gets whether two paths lead to one file that has no other name.
+		/// </summary>
+		internal static bool AreSameName(string path1, string path2)
+		{
+			return AreSameFile(path1, path2)
+				&& TryGetInformation(path1, out FileInformation information)
+				&& information.NumberOfLinks == 1
+				&& information.FileIndex != 0; // some network drives do not number their files
 		}
 
 		private static bool TryGetInformation(string path, out FileInformation information)

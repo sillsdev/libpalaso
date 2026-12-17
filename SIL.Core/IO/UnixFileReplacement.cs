@@ -56,14 +56,33 @@ namespace SIL.IO
 		}
 
 		/// <summary>
-		/// Gets whether two names are hard links to one file. A symbolic link is a file of its own.
+		/// Gets whether two paths lead to one file, for example because one is a hard link or goes
+		/// through a link to a folder. A symbolic link is a file of its own.
 		/// </summary>
-		internal static bool AreLinksToOneFile(string path1, string path2)
+		/// <param name="hasOtherNames">Whether the file has more than one name (hard links).</param>
+		internal static bool AreSameFile(string path1, string path2, out bool hasOtherNames)
 		{
-			return Syscall.lstat(path1, out Stat status1) == 0
-				&& Syscall.lstat(path2, out Stat status2) == 0
-				&& status1.st_dev == status2.st_dev
-				&& status1.st_ino == status2.st_ino;
+			// The system finds the parent of "link/.." after following the link, and .NET before.
+			bool found = Syscall.lstat(Path.GetFullPath(path1), out Stat status1) == 0;
+			hasOtherNames = found && status1.st_nlink > 1;
+			return found && Syscall.lstat(Path.GetFullPath(path2), out Stat status2) == 0
+				&& AreSame(status1, status2);
+		}
+
+		/// <summary>
+		/// Gets whether two paths are the same name in the same folder.
+		/// </summary>
+		internal static bool AreSameName(string path1, string path2)
+		{
+			return Path.GetFileName(path1) == Path.GetFileName(path2)
+				&& Syscall.stat(Path.GetDirectoryName(Path.GetFullPath(path1)), out Stat folder1) == 0
+				&& Syscall.stat(Path.GetDirectoryName(Path.GetFullPath(path2)), out Stat folder2) == 0
+				&& AreSame(folder1, folder2);
+		}
+
+		private static bool AreSame(Stat status1, Stat status2)
+		{
+			return status1.st_dev == status2.st_dev && status1.st_ino == status2.st_ino;
 		}
 
 		private static bool HasAccessControlListOrUserAttributes(string path)

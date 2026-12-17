@@ -278,8 +278,8 @@ namespace SIL.IO
 
 		/// <summary>
 		/// Renames a file over an existing one. Where that is not possible, such as between drives,
-		/// deletes the existing one instead. Returns false if it did not rename the file, which
-		/// File.Move can then move or report as missing.
+		/// deletes the existing one instead. Returns false if File.Move still has to move the file or
+		/// report what is wrong.
 		/// </summary>
 		/// <exception cref="IOException">One of the files is in use, for example.</exception>
 		private static bool RenameOverOrDeleteExisting(string sourcePath, string destinationPath)
@@ -303,11 +303,17 @@ namespace SIL.IO
 				if (Platform.IsWindows)
 					WindowsFileReplacement.MoveOver(sourcePath, destinationPath);
 				else if (UnixFileReplacement.IsAvailable
-					&& UnixFileReplacement.AreLinksToOneFile(sourcePath, destinationPath))
+					&& UnixFileReplacement.AreSameFile(sourcePath, destinationPath, out bool hasOtherNames))
 				{
-					// Renaming one over the other would leave both, under Mono without an error.
-					File.Delete(destinationPath);
-					return false;
+					// Renaming one over the other would do nothing. If the file has only one name, File.Move
+					// can still change its case.
+					if (!hasOtherNames)
+						return false;
+					if (!UnixFileReplacement.AreSameName(sourcePath, destinationPath))
+						File.Delete(sourcePath);
+					// Where case does not matter, as on a Mac, that can have been the only name here.
+					if (!File.Exists(destinationPath))
+						return false;
 				}
 				else
 				{
@@ -324,6 +330,10 @@ namespace SIL.IO
 					return false;
 				if (Platform.IsWindows && (e is UnauthorizedAccessException || WindowsFileReplacement.IsInUse(e)))
 					WindowsFileReplacement.CheckCanBeRenamed(sourcePath);
+				// A network path and a drive letter can lead to one file.
+				if (Platform.IsWindows && WindowsFileReplacement.IsOtherDrive(e)
+					&& WindowsFileReplacement.AreSameName(sourcePath, destinationPath))
+					return true;
 				File.Delete(destinationPath);
 				return false;
 			}
@@ -427,7 +437,9 @@ namespace SIL.IO
 
 		private static void FlushToDisk(string path)
 		{
-			using (var stream = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read))
+			// On Unix, opening a pipe only for writing would wait for a reader.
+			var access = Platform.IsWindows ? FileAccess.Write : FileAccess.ReadWrite;
+			using (var stream = new FileStream(path, FileMode.Open, access, FileShare.Read))
 				stream.Flush(true);
 		}
 
