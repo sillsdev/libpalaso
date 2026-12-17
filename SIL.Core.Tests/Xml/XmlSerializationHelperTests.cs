@@ -473,7 +473,10 @@ namespace SIL.Tests.Xml
 		public void SerializeToFileWithWriteThrough_BogusFile_ErrorReturned()
 		{
 			XElement element = new XElement("test");
-			SerializeToFileWithWriteThrough(@":\....Bogus:path", element, out var error);
+			// Unix accepts nearly any character in a file name, so a malformed path such as
+			// @":\....Bogus:path" is just a file in the current directory there.
+			var path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName(), "test.xml");
+			SerializeToFileWithWriteThrough(path, element, out var error);
 			Assert.That(error, Is.Not.Null);
 		}
 
