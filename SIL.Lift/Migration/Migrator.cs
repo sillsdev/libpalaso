@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Xsl;
+using SIL.IO;
 using SIL.Lift.Parsing;
 using SIL.Lift.Validation;
 
@@ -120,7 +121,7 @@ namespace SIL.Lift.Migration
 			//string backupPath = GetUniqueFileName(inputPath);
 			string backupPath = inputPath + ".bak";
 
-			File.Replace(tempPath, inputPath, backupPath);
+			RobustFile.Replace(tempPath, inputPath, backupPath);
 
 		}
 

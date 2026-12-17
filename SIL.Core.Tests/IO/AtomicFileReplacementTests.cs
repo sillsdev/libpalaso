@@ -1,10 +1,11 @@
 using System.Diagnostics;
 using System.IO;
+using System.Security.AccessControl;
 using NUnit.Framework;
 using SIL.IO;
 using SIL.TestUtilities;
 
-namespace SIL.WritingSystems.Tests
+namespace SIL.Tests.IO
 {
 	[TestFixture]
 	public class AtomicFileReplacementTests
@@ -129,6 +130,31 @@ namespace SIL.WritingSystems.Tests
 
 				Assert.That(File.ReadAllText(targetPath), Is.EqualTo("previous contents"));
 				Assert.That(Directory.GetFiles(folder.Path, "*.bak"), Is.Empty);
+			}
+		}
+
+		/// <summary>
+		/// Some network drives refuse to replace a file that they let this user write to.
+		/// </summary>
+		[Test]
+		[Platform(Exclude = "Linux,MacOsX", Reason = "access rules exist only on Windows")]
+		public void SwapIntoPlace_TargetMayBeWrittenButNotReplaced_CopiesAndLeavesNothingElse()
+		{
+			using (var folder = TemporaryFolder.Create(TestContext.CurrentContext))
+			{
+				string targetPath = Path.Combine(folder.Path, "target.txt");
+				File.WriteAllText(targetPath, "previous contents");
+				string tempPath = AtomicFileReplacement.GetTempPath(targetPath, "tmp");
+				File.WriteAllText(tempPath, "new contents");
+
+				using (new DeniedAccess(folder.Path, FileSystemRights.DeleteSubdirectoriesAndFiles))
+				using (new DeniedAccess(targetPath, FileSystemRights.Delete))
+				{
+					AtomicFileReplacement.SwapIntoPlace(tempPath, targetPath);
+
+					Assert.That(File.ReadAllText(targetPath), Is.EqualTo("new contents"));
+					Assert.That(Directory.GetFiles(folder.Path), Is.EqualTo(new[] { targetPath }));
+				}
 			}
 		}
 
