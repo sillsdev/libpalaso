@@ -29,6 +29,7 @@ namespace SIL.IO
 		private const int OpenExisting = 3;
 		private const int ShareAll = 7;
 		private const int OpenLinkItself = 0x00200000;
+		private const int UsePrivileges = 0x02000000; // FILE_FLAG_BACKUP_SEMANTICS
 		private static readonly IntPtr s_invalidHandle = new IntPtr(-1);
 		// An extension or spaces after the name of a device make no difference.
 		private static readonly Regex s_deviceName = new Regex(
@@ -131,7 +132,7 @@ namespace SIL.IO
 		internal static void CheckCanBeRenamed(string path)
 		{
 			using (SafeFileHandle file = CreateFile(AllowLongPath(path), Delete, ShareAll, IntPtr.Zero,
-				OpenExisting, OpenLinkItself, IntPtr.Zero))
+				OpenExisting, OpenLinkItself | UsePrivileges, IntPtr.Zero)) // as a rename does
 			{
 				if (file.IsInvalid)
 					throw LastError(path);

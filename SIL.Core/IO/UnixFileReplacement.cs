@@ -55,6 +55,17 @@ namespace SIL.IO
 				&& !(Platform.IsLinux && HasAccessControlListOrUserAttributes(path));
 		}
 
+		/// <summary>
+		/// Gets whether two names are hard links to one file. A symbolic link is a file of its own.
+		/// </summary>
+		internal static bool AreLinksToOneFile(string path1, string path2)
+		{
+			return Syscall.lstat(path1, out Stat status1) == 0
+				&& Syscall.lstat(path2, out Stat status2) == 0
+				&& status1.st_dev == status2.st_dev
+				&& status1.st_ino == status2.st_ino;
+		}
+
 		private static bool HasAccessControlListOrUserAttributes(string path)
 		{
 			// Other attributes are no obstacle: SELinux, for one, gives every file its own.

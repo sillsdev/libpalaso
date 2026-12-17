@@ -302,6 +302,13 @@ namespace SIL.IO
 			{
 				if (Platform.IsWindows)
 					WindowsFileReplacement.MoveOver(sourcePath, destinationPath);
+				else if (UnixFileReplacement.IsAvailable
+					&& UnixFileReplacement.AreLinksToOneFile(sourcePath, destinationPath))
+				{
+					// Renaming one over the other would leave both, under Mono without an error.
+					File.Delete(destinationPath);
+					return false;
+				}
 				else
 				{
 					File.Replace(sourcePath, destinationPath, null);

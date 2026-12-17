@@ -1298,8 +1298,8 @@ namespace SIL.Tests.IO
 		{
 			string source = MakeReplacement();
 			using (var stop = new CancellationTokenSource())
+			using (var started = new ManualResetEventSlim())
 			{
-				var started = new ManualResetEventSlim();
 				Task<bool> sawNothing = Task.Run(() =>
 				{
 					bool missing = false;
@@ -1506,8 +1506,19 @@ namespace SIL.Tests.IO
 			string source = MakeReplacement();
 			using (new DeniedAccess(source, FileSystemRights.Delete))
 			using (new DeniedAccess(_folder.Path, FileSystemRights.DeleteSubdirectoriesAndFiles))
+			{
+				try
+				{
+					File.Move(source, source + ".moved");
+					File.Move(source + ".moved", source);
+					Assert.Ignore("this user has a privilege to move any file");
+				}
+				catch (UnauthorizedAccessException)
+				{
+				}
 				Assert.That(() => RobustFile.Move(source, _path, overWrite: true),
 					Throws.TypeOf<UnauthorizedAccessException>());
+			}
 
 			AssertBothFilesUnchanged(source);
 		}
