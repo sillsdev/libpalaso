@@ -93,6 +93,15 @@ sudo apt install mono-complete libcanberra-gtk-module
     --filter "(TestCategory != SkipOnTeamCity) & (TestCategory != RequiresAudioInputDevice) & (TestCategory != KnownLinuxIssue)"
   ```
 
+  On WSL, first remove the Windows folders (`/mnt/c/...`) from `PATH`. On Linux,
+  `FileLocationUtilities` searches every `PATH` folder and its subfolders for programs,
+  and searching the Windows drive from WSL is slow enough that the
+  `FileLocationUtilitiesTests` take more than 15 minutes:
+
+  ```bash
+  export PATH=$(echo "$PATH" | tr ':' '\n' | grep -v '^/mnt/' | paste -sd:)
+  ```
+
   Tests in the `KnownLinuxIssue` category are known to fail on Linux; each one has a
   comment explaining why. When a test fails only on Linux, fix it, guard it with
   `[Platform]` if it tests platform-specific behavior, or, as a last resort, add it to

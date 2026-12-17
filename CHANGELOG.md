@@ -16,9 +16,23 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- [SIL.WritingSystems] Updated icu.net to 4.0.1-beta.2, which closes the native ICU collator when a `RuleBasedCollator` is disposed or finalized.
+
+### Fixed
+
+- [SIL.Installer] Fixed `Analytics.wxs` persisting a value merely *derived* from the global analytics preference as if it were a genuine per-product decision, when only the global preference existed and no Privacy dialog was ever shown. This permanently shadowed any later "apply globally" change made in another product.
+- [SIL.Installer] Fixed `Analytics.wxs` writing the shared `Software\SIL\Analytics\Enabled` registry key (used/referenced by other participating SIL products) when only a product-specific preference existed and the installer's UI ran again with no "apply globally" checkbox ever checked — most commonly during an interactive repair of an already-installed product (also possible on an upgrade, but never on a first-time install, since the faulty condition required a product-specific preference to already exist). In this scenario, the installer's privacy dialog is not shown.
+- [SIL.WritingSystems] `IcuRulesCollator` no longer keeps every collator it creates alive until `Sldr.Cleanup()`. A collator nobody references (e.g. one belonging to a writing system of a closed project) can now be garbage collected, and its ICU memory is freed. `Sldr.Cleanup()` still disposes the collators that are alive.
+- [SIL.WritingSystems] `Sldr` and `LanguageLookup` can read the langtags JSON when an application on .NET 8 or later is published with NativeAOT or trimmed: the members Newtonsoft.Json reflects over (`AllTagEntry` and its converter) are now kept.
+
+## [19.0.0] - 2026-11-23
+
 ### Added
 
 - [SIL.Windows.Forms.Scripture] Added `net8.0-windows` target.
+- [SIL.Installer] Added an opt-in `LAUNCHED_VIA_BOOTSTRAPPER` MSI property that `AnalyticsNavigation.wxs` honors to skip `LicenseAgreementDlg`, for products whose Burn bootstrapper already displays its own EULA before chaining the MSI (avoids showing the license twice). See `build/README.md` for how to wire it from your bootstrapper's `.wxs`.
 - [SIL.Windows.Forms.Widgets] Added WrappingButton: A button that, when its text doesn't fit within MaximumSize.Width, wraps onto additional lines and grows taller instead of growing wider or clipping.
 
 ### Fixed
@@ -27,9 +41,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - [SIL.Media] `MediaInfo.AnalysisData.Duration` now reflects the longest of every audio, video, and subtitle track plus the container's own duration, rather than just the primary audio/video streams. (Upstream fix for [rosenbjerg/FFMpegCore#361](https://github.com/rosenbjerg/FFMpegCore/issues/361), picked up via the FFMpegCore bump below.)
 - [SIL.Media] `MediaInfo.Video.Resolution` is now an empty string (rather than a malformed value like `"x144"`) when ffprobe can't determine a stream's width or height.
 - [SIL.Media] `MediaInfo.Audio`/`.Video.Encoding` is now an empty string (rather than `null`) when ffprobe doesn't report a codec name for the stream.
+- [SIL.Installer] Fixed `AnalyticsNavigation.wxs`'s header comment, which incorrectly listed `WixUI_Advanced` as a compatible UI set; it has no `LicenseAgreementDlg` (it uses a combined `AdvancedWelcomeEulaDlg`), so the navigation fragment cannot hook it.
+- [SIL.Installer] Fixed an `Order` collision in `AnalyticsNavigation.wxs`: the `VerifyReadyDlg`/`Back` "no prior analytics preference" rule fired at the same `Order` as native rows in `WixUI_FeatureTree` and `WixUI_Mondo` that target a different dialog, leaving MSI's tie-break to decide which dialog `Back` actually showed during a repair or update. Verified against the WiX 3.14 SDK's `WixUI_FeatureTree.wxs`/`WixUI_InstallDir.wxs`/`WixUI_Mondo.wxs` sources and renumbered above every native and own `Order` used on that `(Dialog, Control, Event)` triple.
 - [SIL.Core] `XmlUtils.ConvertMultiParagraphToSafeXml` converts `"\r\n"` to a single U+2028 line separator on every platform. On Linux and macOS it used to produce two, and on Windows a `"\r\n"` at the very start of the string also produced two.
 - [SIL.Core] `DirectoryHelper.AreEquivalent` no longer ignores trailing dots on Linux and macOS, where `foo.` and `foo` are different folders. Windows behavior is unchanged.
-- [SIL.Core] `FileLocationUtilities.LocateInProgramFiles` (and `LocateExecutable`, which falls back to it) no longer calls `Debug.Fail` when a folder it searches can't be read. It logs a minor event and keeps searching, so a Debug build no longer fails or shows an assertion dialog (for example on WSL, where `PATH` includes unreadable Windows folders).
+- [SIL.Scripture] A versification that lists chapters and verses for a non-canonical book (e.g. `XXA 1:20 2:10` in a project's custom.vrs) now uses those limits for `ScrVers.GetLastChapter`/`GetLastVerse`, `VerseRef.Valid`/`ValidStatus` and verse navigation, instead of always allowing 998 chapters of 998 verses. Non-canonical books it doesn't list are unchanged. A non-canonical book listed as exactly one chapter with one verse (e.g. `XXA 1:1`) is still treated as unlisted, because saved versification files already use that line for books they don't list.
+- [SIL.Core] On Linux and macOS, `FileLocationUtilities.LocateInProgramFiles` (and `LocateExecutable`, which falls back to it) no longer calls `Debug.Fail` when a folder it searches can't be read, so a Debug build no longer fails there (for example on WSL, where `PATH` includes unreadable Windows folders). On all platforms, such a folder is now logged as a minor event.
 
 ### Changed
 
@@ -37,6 +54,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - [SIL.Windows.Forms.Scripture] `VerseControl`'s copy/paste right-click menu is now a `ContextMenuStrip` on every target (the legacy `ContextMenu` does not exist in .NET 8 WinForms), so it renders in the ToolStrip style. `SetContextMenuLabels` is unchanged.
 - [SIL.Windows.Forms] `SILAboutBox`'s left-column controls (version, build date, "Check for Updates" button, "Release Notes" link) now wrap at a width derived from the logo, so long localized text wraps instead of overflowing the column. The "Check for Updates" button grows to fit multi-line text instead of overflowing sideways (unlike `Label`, `Button`'s `AutoSize` doesn't wrap text to a maximum width on its own). Also corrected "Check For Updates" to standard title case ("Check for Updates").
 - [SIL.Media] BREAKING CHANGE: Bumped FFMpegCore from 5.5.0 to 6.0.0. `MediaInfo.AnalysisData` exposes FFMpegCore's `IMediaAnalysis` directly, and in 6.0 its stream/chapter/tag collections became read-only (`IReadOnlyList<T>`/`IReadOnlyDictionary<string, string>` instead of mutable `List<T>`/`Dictionary<string, string>`), `ErrorData` was renamed to `StandardError`, and several numeric/string properties on the underlying `MediaStream`/`MediaFormat` types (e.g. `Width`, `Height`, `Channels`, `BitRate`, `CodecName`) became nullable or changed type. Code that uses only `MediaInfo.Audio`/`.Video` is unaffected; code that consumes `MediaInfo.AnalysisData` directly may need updating.
+- [SIL.Core.Desktop, SIL.Windows.Forms, SIL.Windows.Forms.Keyboarding] Bumped `L10NSharp`/`L10NSharp.Windows.Forms` from 11.0.1 to 12.0.0, which fixes `XliffLocalizationManagerWinforms.ReapplyLocalizationsToAllComponents`/`RefreshToolTips` aborting a UI language switch after a registered control had been disposed.
 
 ## [18.0.0] - 2026-10-12
 
@@ -758,7 +776,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - [SIL.NUnit3Compatibility] new project/package that allows to use NUnit3 syntax with NUnit2
   projects
 
-[Unreleased]: https://github.com/sillsdev/libpalaso/compare/v18.0.0...master
+[Unreleased]: https://github.com/sillsdev/libpalaso/compare/v19.0.0...master
+[19.0.0]: https://github.com/sillsdev/libpalaso/compare/v18.0.0...v19.0.0
 [18.0.0]: https://github.com/sillsdev/libpalaso/compare/v17.0.0...v18.0.0
 [17.0.0]: https://github.com/sillsdev/libpalaso/compare/v16.2.0...v17.0.0
 [16.2.0]: https://github.com/sillsdev/libpalaso/compare/v16.1.0...v16.2.0

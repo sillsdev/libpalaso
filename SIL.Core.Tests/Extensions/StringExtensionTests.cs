@@ -11,7 +11,10 @@ using static SIL.Extensions.StringExtensions;
 
 namespace SIL.Tests.Extensions
 {
+	// Setup swaps out the process-wide StringExtensions.AltImplGetUnicodeCategory, so a test
+	// running concurrently elsewhere would see the swapped value or clobber it mid-test.
 	[TestFixture]
+	[NonParallelizable]
 	public class StringExtensionTests
 	{
 		private Func<string, int, UnicodeCategory> _savedAltImplGetUnicodeCategory;
