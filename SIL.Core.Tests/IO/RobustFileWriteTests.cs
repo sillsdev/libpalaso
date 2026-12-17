@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -13,6 +14,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Mono.Unix.Native;
 using NUnit.Framework;
+using SIL.Code;
 using SIL.IO;
 using SIL.PlatformUtilities;
 using SIL.TestUtilities;
@@ -45,6 +47,33 @@ namespace SIL.Tests.IO
 			if (File.Exists(_path))
 				File.SetAttributes(_path, FileAttributes.Normal);
 			_folder.Dispose();
+		}
+
+		/// <summary>
+		/// Counts the IOExceptions that an action meets with, even those that it handles. This shows how
+		/// often it tried again, which the time it takes does not on a slow computer.
+		/// </summary>
+		private static int CountIOExceptions(Action action)
+		{
+			int threadId = Thread.CurrentThread.ManagedThreadId;
+			var exceptions = new HashSet<Exception>();
+			void Count(object sender, FirstChanceExceptionEventArgs e)
+			{
+				// Tests on other threads raise this event too.
+				if (e.Exception is IOException && Thread.CurrentThread.ManagedThreadId == threadId)
+					exceptions.Add(e.Exception);
+			}
+
+			AppDomain.CurrentDomain.FirstChanceException += Count;
+			try
+			{
+				action();
+			}
+			finally
+			{
+				AppDomain.CurrentDomain.FirstChanceException -= Count;
+			}
+			return exceptions.Count;
 		}
 
 		private static string ToNetworkPath(string path)
@@ -211,14 +240,13 @@ namespace SIL.Tests.IO
 		{
 			File.Delete(_path);
 
-			var watch = Stopwatch.StartNew();
-			AtomicFileReplacement.Write(_path, stream =>
+			int failures = CountIOExceptions(() => AtomicFileReplacement.Write(_path, stream =>
 			{
 				stream.WriteByte((byte) 'n');
 				File.WriteAllText(_path, "other");
-			});
+			}));
 
-			Assert.That(watch.ElapsedMilliseconds, Is.LessThan(1000), "a round of retries takes 1800 ms");
+			Assert.That(failures, Is.LessThan(RetryUtility.kDefaultMaxRetryAttempts), "a round of retries");
 			AssertOnlyTargetRemains("n");
 		}
 
@@ -404,16 +432,12 @@ namespace SIL.Tests.IO
 		[Test]
 		public void Write_LockedFile_FailsAfterOneRoundOfRetries()
 		{
-			var timer = new Stopwatch();
+			int failures;
 			using (new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read))
-			{
-				timer.Start();
-				Assert.That(() => RobustFile.WriteAllText(_path, "new"), Throws.InstanceOf<IOException>());
-				timer.Stop();
-			}
+				failures = CountIOExceptions(() =>
+					Assert.That(() => RobustFile.WriteAllText(_path, "new"), Throws.InstanceOf<IOException>()));
 
-			// One round is 9 waits of 200 ms.
-			Assert.That(timer.Elapsed, Is.LessThan(TimeSpan.FromSeconds(3.5)));
+			Assert.That(failures, Is.LessThan(2 * RetryUtility.kDefaultMaxRetryAttempts), "two rounds of retries");
 			AssertOnlyTargetRemains("old contents");
 		}
 
@@ -579,9 +603,8 @@ namespace SIL.Tests.IO
 		{
 			using (new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
 			{
-				var watch = Stopwatch.StartNew();
-				RobustFile.WriteAllLines(_path, new[] { "new" });
-				Assert.That(watch.ElapsedMilliseconds, Is.LessThan(1000), "a round of retries takes 1800 ms");
+				int failures = CountIOExceptions(() => RobustFile.WriteAllLines(_path, new[] { "new" }));
+				Assert.That(failures, Is.LessThan(RetryUtility.kDefaultMaxRetryAttempts), "a round of retries");
 			}
 
 			AssertOnlyTargetRemains("new" + Environment.NewLine);
@@ -1531,9 +1554,8 @@ namespace SIL.Tests.IO
 			string source = MakeReplacement();
 			using (new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
 			{
-				var time = Stopwatch.StartNew();
-				RobustFile.Move(source, _path, overWrite: true);
-				Assert.That(time.ElapsedMilliseconds, Is.LessThan(1000));
+				int failures = CountIOExceptions(() => RobustFile.Move(source, _path, overWrite: true));
+				Assert.That(failures, Is.LessThan(RetryUtility.kDefaultMaxRetryAttempts), "a round of retries");
 			}
 
 			AssertOnlyTargetRemains("new");
