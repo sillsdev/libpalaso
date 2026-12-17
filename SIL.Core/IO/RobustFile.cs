@@ -8,6 +8,7 @@ using System.Security.AccessControl;
 using System.Text;
 using JetBrains.Annotations;
 using SIL.Code;
+using SIL.PlatformUtilities;
 
 namespace SIL.IO
 {
@@ -23,6 +24,11 @@ namespace SIL.IO
 	/// which may slow things down but is supposed to guarantee the data is really written
 	/// all the way to something persistent.
 	///
+	/// WriteThrough does not help a process that stops after emptying a file and before writing it,
+	/// so the WriteAll methods build the new contents in another file beside it and swap them in, and
+	/// Replace, and Move when it overwrites, leave no moment without a file where the file system
+	/// allows that (BL-17519).
+	///
 	/// The reason some methods are included here but not implemented differently from
 	/// System.IO.File is that this class is intended as a full replacement for System.IO.File.
 	/// The decision of which to provide a special implementation for is based on the
@@ -34,7 +40,7 @@ namespace SIL.IO
 	/// </summary>
 	public static class RobustFile
 	{
-		private const int FileStreamBufferSize = 4096; // FileStream.DefaultBufferSize, unfortunately not public.
+		internal const int FileStreamBufferSize = 4096; // FileStream.DefaultBufferSize, unfortunately not public.
 
 		// This is just a guess at a buffer size that should make copying reasonably efficient without
 		// being too hard to allocate.
@@ -175,11 +181,16 @@ namespace SIL.IO
 
 		// TODO: Look at the myriad places where the above method is used that could be
 		// simplified by removing preceding code to check for and delete the destination file.
+		/// <summary>
+		/// Moves a file, over any existing one if <paramref name="overWrite"/> is true. Where the file
+		/// system can do that in a single step, there is a file at the destination at every moment.
+		/// </summary>
 		public static void Move(string sourceFileName, string destFileName, bool overWrite)
 		{
-			if (overWrite && Exists(destFileName))
-				Delete(destFileName);
-			Move(sourceFileName, destFileName);
+			if (overWrite)
+				AtomicFileReplacement.MoveOver(sourceFileName, destFileName);
+			else
+				Move(sourceFileName, destFileName);
 		}
 
 		public static FileStream OpenRead(string path)
@@ -220,12 +231,19 @@ namespace SIL.IO
 			return RetryUtility.Retry(() => File.ReadAllText(path, encoding), memo:$"ReadAllText {path},{encoding}");
 		}
 
+		/// <summary>
+		/// Replaces a file with another, as File.Replace does. On Windows, where File.Replace first
+		/// renames the old file away, this uses a single rename if it can, so that an interruption (a
+		/// crash, a killed process, a power failure) cannot leave the destination missing.
+		/// </summary>
 		public static void Replace(string sourceFileName, string destinationFileName, string destinationBackupFileName)
 		{
-			// I haven't tried to make this WriteThrough; not sure how to do that while keeping all the
-			// clever properties Replace has.
 			RetryUtility.Retry(() =>
 			{
+				if (Platform.IsWindows && AtomicFileReplacement.TryReplaceOnWindows(sourceFileName,
+					destinationFileName, destinationBackupFileName))
+					return;
+
 				try
 				{
 					File.Replace(sourceFileName, destinationFileName, destinationBackupFileName);
@@ -266,17 +284,18 @@ namespace SIL.IO
 			RetryUtility.Retry(() => File.SetAttributes(path, fileAttributes), memo:$"SetAttributes {path}");
 		}
 
+		/// <summary>
+		/// Writes a file so that an interruption (a crash, a killed process, a power failure) leaves
+		/// either what was there before (the old contents, or no file) or all of the new contents. A
+		/// file that cannot be replaced without side effects (for example, a symbolic link, or a file
+		/// in a folder where this user may not create others) is written in place, without that
+		/// protection.
+		/// </summary>
 		public static void WriteAllBytes(string path, byte[] bytes)
 		{
-			RetryUtility.Retry(() =>
-			{
-				// This forces it to block until the data is really safely on disk.
-				using (var f = File.Create(path, FileStreamBufferSize, FileOptions.WriteThrough))
-				{
-					f.Write(bytes, 0, bytes.Length);
-					f.Close();
-				}
-			}, memo:$"WriteAllBytes {path}");
+			if (bytes == null)
+				throw new ArgumentNullException(nameof(bytes));
+			AtomicFileReplacement.Write(path, stream => stream.Write(bytes, 0, bytes.Length));
 		}
 
 		public static void WriteAllText(string path, string contents)
@@ -307,18 +326,13 @@ namespace SIL.IO
 				throw new ArgumentNullException(nameof(contents), @"contents must not be null");
 			if (encoding == null)
 				throw new ArgumentNullException(nameof(encoding), @"encoding must not be null");
-			RetryUtility.Retry(() =>
+			var preamble = encoding.GetPreamble();
+			var content = encoding.GetBytes(contents);
+			AtomicFileReplacement.Write(path, stream =>
 			{
-				// This forces it to block until the data is really safely on disk.
-				using (var f = File.Create(path, FileStreamBufferSize, FileOptions.WriteThrough))
-				{
-					var preamble = encoding.GetPreamble();
-					f.Write(preamble, 0, preamble.Length);
-					var content = encoding.GetBytes(contents);
-					f.Write(content, 0, content.Length);
-					f.Close();
-				}
-			}, memo:$"WriteAllText {path}");
+				stream.Write(preamble, 0, preamble.Length);
+				stream.Write(content, 0, content.Length);
+			});
 		}
 
 		public static FileStream Open(string filePath, FileMode mode)
@@ -342,8 +356,20 @@ namespace SIL.IO
 		[PublicAPI]
 		public static void WriteAllLines(string path, IEnumerable<string> contents)
 		{
-			// Note: this doesn't block until the data is really safely on disk.
-			RetryUtility.Retry(() => File.WriteAllLines(path, contents), memo:$"WriteAllLines {path}");
+			if (path == null)
+				throw new ArgumentNullException(nameof(path));
+			if (contents == null)
+				throw new ArgumentNullException(nameof(contents));
+			var buffer = new MemoryStream();
+			// Like File.WriteAllLines, this writes UTF-8 without a BOM.
+			using (var writer = new StreamWriter(buffer))
+			{
+				foreach (var line in contents)
+					writer.WriteLine(line);
+			}
+			var bytes = buffer.ToArray(); // works on a closed MemoryStream
+			AtomicFileReplacement.Write(path, stream => stream.Write(bytes, 0, bytes.Length),
+				evenIfOpen: true);
 		}
 
 		public static FileSecurity GetAccessControl(string filePath)
