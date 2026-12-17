@@ -1409,6 +1409,15 @@ namespace SIL.Tests.IO
 		}
 
 		[Test]
+		[Platform(Include = Unix, Reason = "Windows opens the file in only one way")]
+		public void FlushToDisk_FileMayOnlyBeWritten_FlushesIt()
+		{
+			Assert.That(Syscall.chmod(_path, FilePermissions.S_IWUSR), Is.EqualTo(0));
+
+			Assert.That(() => AtomicFileReplacement.FlushToDisk(_path), Throws.Nothing);
+		}
+
+		[Test]
 		[Timeout(20000)]
 		[Platform(Include = Unix, Reason = "Windows has no pipes with a path in a folder")]
 		public void MoveOver_SourceIsPipe_DoesNotWaitForAReader()

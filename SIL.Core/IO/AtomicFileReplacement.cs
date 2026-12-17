@@ -435,10 +435,26 @@ namespace SIL.IO
 				&& WindowsFileReplacement.CanBeReplaced(backupPath);
 		}
 
-		private static void FlushToDisk(string path)
+		internal static void FlushToDisk(string path)
 		{
-			// On Unix, opening a pipe only for writing would wait for a reader.
-			var access = Platform.IsWindows ? FileAccess.Write : FileAccess.ReadWrite;
+			if (Platform.IsUnix)
+			{
+				try
+				{
+					// To open a pipe only for writing would wait for a reader.
+					FlushToDisk(path, FileAccess.ReadWrite);
+					return;
+				}
+				catch (UnauthorizedAccessException)
+				{
+					// The user may not read it.
+				}
+			}
+			FlushToDisk(path, FileAccess.Write);
+		}
+
+		private static void FlushToDisk(string path, FileAccess access)
+		{
 			using (var stream = new FileStream(path, FileMode.Open, access, FileShare.Read))
 				stream.Flush(true);
 		}
