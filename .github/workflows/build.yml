@@ -31,6 +31,19 @@ jobs:
       with:
         fetch-depth: '0'
 
+    # Fails fast, before any build/test/publish work, if a release tag's version was not given its
+    # own dated heading in CHANGELOG.md. Without this, a tag can publish to nuget.org while the
+    # released changes sit under "## [Unreleased]", leaving the changelog wrong for that version.
+    - name: Verify CHANGELOG.md has a heading for this tag
+      if: startsWith(github.ref, 'refs/tags/v')
+      run: |
+        tag_version="${GITHUB_REF_NAME#v}"
+        first_heading=$(grep -m1 -oE '^## \[[0-9][^]]*\]' CHANGELOG.md | sed -E 's/^## \[(.+)\]$/\1/')
+        if [ "$first_heading" != "$tag_version" ]; then
+          echo "::error file=CHANGELOG.md::First heading in CHANGELOG.md is '[${first_heading}]', expected '[${tag_version}]'. Before tagging a release, move the CHANGELOG.md entries for this version out of '## [Unreleased]' into a new '## [${tag_version}] - YYYY-MM-DD' heading."
+          exit 1
+        fi
+
     # WiX Toolset v3.14 seems to be pre-installed on GH agent. Everything I've tried so far to ensure that with choco fails.
 
     # Run GitVersion as a separate step before building to avoid a race condition where multiple
