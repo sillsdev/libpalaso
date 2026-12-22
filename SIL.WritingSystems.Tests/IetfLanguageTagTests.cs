@@ -953,10 +953,10 @@ namespace SIL.WritingSystems.Tests
 		[TestCase("es", "tpi", ExpectedResult = "español", Category = "KnownLinuxIssue")]
 		[TestCase("es", "fr", "español", ExpectedResult = "espagnol")]
 		[TestCase("es", "de", "español", ExpectedResult = "Spanisch")]
-		// Without ICU (see UseICUForLanguageNames above), this falls back to CultureInfo.DisplayName,
+		// Without ICU (see UseICUForLanguageNames), this falls back to CultureInfo.DisplayName,
 		// which under NLS globalization doesn't always honor an arbitrary CurrentUICulture: on some
 		// Windows configurations it returns the autonym "português" here instead of "Portuguese",
-		// just as it does for the "es"/"fr" and "es"/"de" cases above.
+		// just as it can for the "es"/"fr" and "es"/"de" cases.
 		[TestCase("pt-BR", "en-US", "português", ExpectedResult = "Portuguese")]
 		[TestCase("pt", "pt-PT", ExpectedResult = "português")]
 		[TestCase("qaa-x-kal", "en", ExpectedResult = "Language Not Listed (qaa-x-kal)")]
@@ -1004,7 +1004,10 @@ namespace SIL.WritingSystems.Tests
 			try
 			{
 				var result = IetfLanguageTag.GetLocalizedLanguageName(tag, uiTag);
-				if (result == acceptableFallback)
+				// This fallback can only come from CultureInfo.DisplayName (the path taken when ICU
+				// is unavailable); if it shows up while ICU is in use, that's a real regression and
+				// should fail rather than be silently ignored.
+				if (result == acceptableFallback && !IetfLanguageTag.UseICUForLanguageNames)
 					Assert.Ignore("Got an acceptable fallback name, but not what we really wanted.");
 				if (tag == WellKnownSubtags.ChineseSimplifiedTag && uiTag == WellKnownSubtags.ChineseSimplifiedTag)
 				{

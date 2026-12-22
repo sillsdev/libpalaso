@@ -22,10 +22,6 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 - [SIL.Core] `AtomicFileReplacement`, with `GetTempPath`, `SwapIntoPlace` and `DeleteIfPresent`, for code that writes a file's new contents to a temporary file itself and then swaps it into place, so that an interruption cannot leave the file truncated or missing.
 
-### Changed
-
-- [SIL.WritingSystems, SIL.Windows.Forms.Keyboarding] Updated icu.net to 4.0.1 (from the 4.0.1-beta.2 prerelease used in 20.0.0), the stable release of that version.
-
 ### Fixed
 
 - [SIL.Core] `RobustFile.WriteAllText`, `WriteAllBytes` and `WriteAllLines` no longer leave a file empty, truncated or missing when the process is killed, crashes or loses power part way through. They used to create or empty the file and then write it; now they write the new contents to a temporary file in the same folder and rename it into place, over any existing file, whose permissions it keeps. An interrupted write can leave a `.tmp` file in the folder, and a file watcher sees a rename instead of a change (or instead of the creation of a new file). A file that cannot be replaced without side effects is still written in place: for example, a symbolic link, a file with another hard link, a file that belongs to another user, or a file in a folder where the user may not create or delete files. `WriteAllLines` now also waits until the data is on disk, as the others did. If another process has the file open and lets others write to it, `WriteAllLines` still writes it in place, but now first waits 0.2 seconds for that process to finish. `WriteAllBytes` throws `ArgumentNullException` for null bytes, instead of emptying the file and throwing `NullReferenceException`.
@@ -33,6 +29,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - [SIL.Core] `RobustFile.Move` with `overWrite: true` no longer deletes the existing file before it moves the new one into place. It now renames the new file over the old one in a single step, so a process killed part way through leaves one or the other. A move that fails because the source is missing now keeps the existing file, as does one on Windows that fails because the source is in use or may not be moved. Moving a file to its own path no longer deletes it, nor does it normally if the two paths are spelled differently. Where a single rename is not possible (for example, between drives), it deletes the existing file first, as before.
 - [SIL.Lift] `Migrator.ReverseMigrateFrom13ToFLEx12` now uses `RobustFile.Replace`, so on Windows it normally no longer leaves a moment when there is no file at the destination, and it retries if a file is in use.
 - [SIL.WritingSystems] On Windows, a process killed while saving a writing system or the SLDR cache can no longer leave the file missing.
+
+### Changed
+
+- [SIL.WritingSystems, SIL.Windows.Forms.Keyboarding] Updated icu.net to 4.0.1 (from the 4.0.1-beta.2 prerelease used in 20.0.0), the stable release of that version.
 
 ## [20.0.0] - 2026-12-16
 
@@ -45,7 +45,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
-- [SIL.WritingSystems] Updated icu.net to 4.0.1-beta.2, which closes the native ICU collator when a `RuleBasedCollator` is disposed or finalized.
+- [SIL.WritingSystems, SIL.Windows.Forms.Keyboarding] Updated icu.net to 4.0.1-beta.2, which closes the native ICU collator when a `RuleBasedCollator` is disposed or finalized.
 
 ## [19.0.0] - 2026-11-23
 

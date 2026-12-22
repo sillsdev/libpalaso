@@ -38,8 +38,9 @@ jobs:
       if: startsWith(github.ref, 'refs/tags/v')
       run: |
         tag_version="${GITHUB_REF_NAME#v}"
-        if ! grep -qE "^## \[${tag_version}\]" CHANGELOG.md; then
-          echo "::error file=CHANGELOG.md::No '## [${tag_version}]' heading found. Before tagging a release, move the CHANGELOG.md entries for this version out of '## [Unreleased]' into a new '## [${tag_version}] - YYYY-MM-DD' heading."
+        first_heading=$(grep -m1 -oE '^## \[[0-9][^]]*\]' CHANGELOG.md | sed -E 's/^## \[(.+)\]$/\1/')
+        if [ "$first_heading" != "$tag_version" ]; then
+          echo "::error file=CHANGELOG.md::First heading in CHANGELOG.md is '[${first_heading}]', expected '[${tag_version}]'. Before tagging a release, move the CHANGELOG.md entries for this version out of '## [Unreleased]' into a new '## [${tag_version}] - YYYY-MM-DD' heading."
           exit 1
         fi
 
