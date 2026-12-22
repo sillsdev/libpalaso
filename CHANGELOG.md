@@ -16,13 +16,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+## [20.1.0] - 2026-12-22
+
 ### Added
 
 - [SIL.Core] `AtomicFileReplacement`, with `GetTempPath`, `SwapIntoPlace` and `DeleteIfPresent`, for code that writes a file's new contents to a temporary file itself and then swaps it into place, so that an interruption cannot leave the file truncated or missing.
 
 ### Changed
 
-- [SIL.WritingSystems] Updated icu.net to 4.0.1-beta.2, which closes the native ICU collator when a `RuleBasedCollator` is disposed or finalized.
+- [SIL.WritingSystems, SIL.Windows.Forms.Keyboarding] Updated icu.net to 4.0.1 (from the 4.0.1-beta.2 prerelease used in 20.0.0), the stable release of that version.
 
 ### Fixed
 
@@ -31,10 +33,19 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - [SIL.Core] `RobustFile.Move` with `overWrite: true` no longer deletes the existing file before it moves the new one into place. It now renames the new file over the old one in a single step, so a process killed part way through leaves one or the other. A move that fails because the source is missing now keeps the existing file, as does one on Windows that fails because the source is in use or may not be moved. Moving a file to its own path no longer deletes it, nor does it normally if the two paths are spelled differently. Where a single rename is not possible (for example, between drives), it deletes the existing file first, as before.
 - [SIL.Lift] `Migrator.ReverseMigrateFrom13ToFLEx12` now uses `RobustFile.Replace`, so on Windows it normally no longer leaves a moment when there is no file at the destination, and it retries if a file is in use.
 - [SIL.WritingSystems] On Windows, a process killed while saving a writing system or the SLDR cache can no longer leave the file missing.
+
+## [20.0.0] - 2026-12-16
+
+### Fixed
+
 - [SIL.Installer] Fixed `Analytics.wxs` persisting a value merely *derived* from the global analytics preference as if it were a genuine per-product decision, when only the global preference existed and no Privacy dialog was ever shown. This permanently shadowed any later "apply globally" change made in another product.
 - [SIL.Installer] Fixed `Analytics.wxs` writing the shared `Software\SIL\Analytics\Enabled` registry key (used/referenced by other participating SIL products) when only a product-specific preference existed and the installer's UI ran again with no "apply globally" checkbox ever checked — most commonly during an interactive repair of an already-installed product (also possible on an upgrade, but never on a first-time install, since the faulty condition required a product-specific preference to already exist). In this scenario, the installer's privacy dialog is not shown.
 - [SIL.WritingSystems] `IcuRulesCollator` no longer keeps every collator it creates alive until `Sldr.Cleanup()`. A collator nobody references (e.g. one belonging to a writing system of a closed project) can now be garbage collected, and its ICU memory is freed. `Sldr.Cleanup()` still disposes the collators that are alive.
 - [SIL.WritingSystems] `Sldr` and `LanguageLookup` can read the langtags JSON when an application on .NET 8 or later is published with NativeAOT or trimmed: the members Newtonsoft.Json reflects over (`AllTagEntry` and its converter) are now kept.
+
+### Changed
+
+- [SIL.WritingSystems] Updated icu.net to 4.0.1-beta.2, which closes the native ICU collator when a `RuleBasedCollator` is disposed or finalized.
 
 ## [19.0.0] - 2026-11-23
 
@@ -785,7 +796,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - [SIL.NUnit3Compatibility] new project/package that allows to use NUnit3 syntax with NUnit2
   projects
 
-[Unreleased]: https://github.com/sillsdev/libpalaso/compare/v19.0.0...master
+[Unreleased]: https://github.com/sillsdev/libpalaso/compare/v20.1.0...master
+[20.1.0]: https://github.com/sillsdev/libpalaso/compare/v20.0.0...v20.1.0
+[20.0.0]: https://github.com/sillsdev/libpalaso/compare/v19.0.0...v20.0.0
 [19.0.0]: https://github.com/sillsdev/libpalaso/compare/v18.0.0...v19.0.0
 [18.0.0]: https://github.com/sillsdev/libpalaso/compare/v17.0.0...v18.0.0
 [17.0.0]: https://github.com/sillsdev/libpalaso/compare/v16.2.0...v17.0.0

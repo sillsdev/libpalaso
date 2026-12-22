@@ -953,7 +953,11 @@ namespace SIL.WritingSystems.Tests
 		[TestCase("es", "tpi", ExpectedResult = "español", Category = "KnownLinuxIssue")]
 		[TestCase("es", "fr", "español", ExpectedResult = "espagnol")]
 		[TestCase("es", "de", "español", ExpectedResult = "Spanisch")]
-		[TestCase("pt-BR", "en-US", ExpectedResult = "Portuguese")]
+		// Without ICU (see UseICUForLanguageNames above), this falls back to CultureInfo.DisplayName,
+		// which under NLS globalization doesn't always honor an arbitrary CurrentUICulture: on some
+		// Windows configurations it returns the autonym "português" here instead of "Portuguese",
+		// just as it does for the "es"/"fr" and "es"/"de" cases above.
+		[TestCase("pt-BR", "en-US", "português", ExpectedResult = "Portuguese")]
 		[TestCase("pt", "pt-PT", ExpectedResult = "português")]
 		[TestCase("qaa-x-kal", "en", ExpectedResult = "Language Not Listed (qaa-x-kal)")]
 		[TestCase("qaa-x-kal", "pbu", ExpectedResult = "Language Not Listed (qaa-x-kal)")]
