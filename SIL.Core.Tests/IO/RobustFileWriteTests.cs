@@ -669,7 +669,12 @@ namespace SIL.Tests.IO
 					catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
 					{
 					}
-					Thread.Yield();
+					// A real virus scanner or indexer pauses between scans; a bare Thread.Yield() does
+					// not give up the processor on an oversubscribed CI runner, so this loop could spin
+					// fast enough to hold the file "in use" for longer than RobustFile's retry budget
+					// (10 attempts, 200ms apart) and fail the write outright instead of exercising the
+					// retry path this test means to cover.
+					Thread.Sleep(1);
 				}
 			});
 			using (var watcher = new FileSystemWatcher(_folder.Path, "*.bak"))
