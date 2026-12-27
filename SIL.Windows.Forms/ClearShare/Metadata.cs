@@ -94,7 +94,7 @@ namespace SIL.Windows.Forms.ClearShare
 				{
 					ExceptionCaughtWhileLoading = null;
 					_originalTaglibMetadata = RetryUtility.Retry(() =>
-					  TagLib.File.Create(path) as TagLib.Image.File,
+					  CreateTagLibImageFile(path),
 					  memo: $"LoadProperties({path})");
 				}
 				catch (TagLib.UnsupportedFormatException ex)
