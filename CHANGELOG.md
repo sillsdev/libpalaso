@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- [SIL.Core, SIL.Windows.Forms] Reading and writing ClearShare image metadata no longer fails with `TagLib.UnsupportedFormatException` when the current culture is Thai. (#1549)
+
 ## [20.1.0] - 2026-12-22
 
 ### Added

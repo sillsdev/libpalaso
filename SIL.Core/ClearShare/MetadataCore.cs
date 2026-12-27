@@ -160,6 +160,23 @@ namespace SIL.Core.ClearShare
 		public Exception ExceptionCaughtWhileLoading;
 
 		/// <summary>
+		/// Opens the file with TagLib#, telling it the file type explicitly. Left to itself, TagLib#
+		/// (as of 2.3.0) finds the extension with a culture-sensitive search for the period, which
+		/// ICU's Thai collation ignores, so it would reject every file when the current culture is Thai.
+		/// Callers must hold <see cref="TagLibLock"/>.
+		/// </summary>
+		/// <returns>The image file, or null if TagLib# recognizes the file but it is not an image.</returns>
+		/// <exception cref="TagLib.UnsupportedFormatException">TagLib# does not support files with this
+		/// extension.</exception>
+		[CLSCompliant(false)]
+		protected static TagLib.Image.File CreateTagLibImageFile(string path)
+		{
+			// This is the same "taglib/<extension>" form that TagLib# itself derives from the file name.
+			var mimeType = "taglib/" + Path.GetExtension(path)?.TrimStart('.').ToLowerInvariant();
+			return TagLib.File.Create(path, mimeType, ReadStyle.Average) as TagLib.Image.File;
+		}
+
+		/// <summary>
 		/// NB: this is used in 2 places; one is loading from the image we are linked to, the other from a sample image we are copying metadata from
 		/// </summary>
 		/// <param name="path"></param>
@@ -173,7 +190,7 @@ namespace SIL.Core.ClearShare
 				{
 					ExceptionCaughtWhileLoading = null;
 					_originalTaglibMetadata = RetryUtility.Retry(() =>
-					  TagLib.File.Create(path) as TagLib.Image.File,
+					  CreateTagLibImageFile(path),
 					  memo: $"LoadProperties({path})");
 				}
 				catch (TagLib.UnsupportedFormatException ex)
@@ -504,7 +521,7 @@ namespace SIL.Core.ClearShare
 			lock (TagLibLock)
 			{
 				var file = RetryUtility.Retry(() =>
-					 TagLib.File.Create(path) as TagLib.Image.File,
+					 CreateTagLibImageFile(path),
 					memo: $"FileFormatSupportsMetadata({path})");
 				return file != null && !file.GetType().FullName.Contains("NoMetadata");
 			}
@@ -551,7 +568,7 @@ namespace SIL.Core.ClearShare
 						$"The image file {Path.GetFileName(path)} is in a format that does not support metadata.");
 
 				var file = RetryUtility.Retry(() =>
-					TagLib.File.Create(path) as TagLib.Image.File,
+					CreateTagLibImageFile(path),
 					memo: $"Metadata.Write({path}) - creating TagLib.Image.File");
 
 				file.GetTag(TagTypes.XMP, true); // The Xmp tag, at least, must exist so we can store properties into it.

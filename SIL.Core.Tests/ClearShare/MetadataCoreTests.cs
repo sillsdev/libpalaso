@@ -34,6 +34,48 @@ namespace SIL.Tests.ClearShare
 			_tempFile.Dispose();
 		}
 
+		/// <summary>
+		/// ICU's Thai collation ignores the period, so TagLib#'s own culture-sensitive search for the
+		/// file extension fails there. See https://github.com/sillsdev/libpalaso/issues/1549.
+		/// </summary>
+		[Test]
+		[SetCulture("th-TH")]
+		public void RoundTripPng_ThaiCulture_PreservesMetadata()
+		{
+			_outgoing.CopyrightNotice = "Copyright Test";
+			_outgoing.Creator = "Creator Test";
+			_outgoing.Write();
+
+			var incoming = MetadataCore.CreateMetadataCoreFromFile(_tempFile.Path);
+
+			Assert.That(incoming.ExceptionCaughtWhileLoading, Is.Null);
+			Assert.That(incoming.CopyrightNotice, Is.EqualTo("Copyright Test"));
+			Assert.That(incoming.Creator, Is.EqualTo("Creator Test"));
+		}
+
+		[TestCase("png")]
+		[TestCase("PNG")]
+		[SetCulture("th-TH")]
+		public void FileFormatSupportsMetadata_PngInThaiCulture_ReturnsTrue(string extension)
+		{
+			using (var file = TempFile.WithExtension(extension))
+			{
+				File.WriteAllBytes(file.Path, BlankPng);
+				Assert.That(_outgoing.FileFormatSupportsMetadata(file.Path), Is.True);
+			}
+		}
+
+		[TestCase("notAnImage")]
+		[TestCase("")]
+		public void FileFormatSupportsMetadata_UnknownExtension_ThrowsUnsupportedFormatException(string extension)
+		{
+			using (var file = TempFile.WithExtension(extension))
+			{
+				Assert.That(() => _outgoing.FileFormatSupportsMetadata(file.Path),
+					Throws.TypeOf<TagLib.UnsupportedFormatException>());
+			}
+		}
+
 		[Test]
 		public void RoundTripPng_CopyrightNotice()
 		{
